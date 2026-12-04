@@ -1,0 +1,27 @@
+# 构建产物
+build/
+app/build/
+.gradle/
+local.properties
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# 本沙箱环境专用脚本（引用了容器内绝对路径）
+runbuild.sh
+
+# 二进制不入库：图标由 icon/launcher_source.jpg.b64 经 scripts/gen_icons.py 生成，
+# Gradle wrapper jar 不入库，CI 用 setup-gradle(gradle-version 8.14)，本地用已安装 Gradle
+app/src/main/res/mipmap-*/ic_launcher*.png
+gradle/wrapper/
+gradlew
+gradlew.bat
+
+# 日志与临时文件
+*.log
+captures/
+.externalNativeBuild/
+.cxx/
