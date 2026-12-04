@@ -1,0 +1,598 @@
+package com.lao2010.homeworkradar.ui
+
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lao2010.homeworkradar.data.AppContainer
+import com.lao2010.homeworkradar.data.ExtractionBatch
+import com.lao2010.homeworkradar.data.HomeworkItem
+import com.lao2010.homeworkradar.data.Prefs
+import com.lao2010.homeworkradar.net.GlmClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Date
+import java.util.Locale
+
+/* ---------- 工具 ---------- */
+
+private val hwFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+fun isListenerEnabled(context: Context): Boolean {
+    val raw = Settings.Secure.getString(
+        context.contentResolver, "enabled_notification_listeners"
+    ) ?: return false
+    return raw.contains(context.packageName)
+}
+
+/* ---------- 作业列表 ---------- */
+
+@Composable
+fun HomeworkScreen(context: Context) {
+    val dao = AppContainer.database(context).dao()
+    val items by dao.allHomework().collectAsState(initial = emptyList())
+    var onlyPending by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("作业清单", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(12.dp))
+            FilterChip(
+                selected = onlyPending,
+                onClick = { onlyPending = !onlyPending },
+                label = { Text("只看待确认") },
+            )
+            Spacer(Modifier.weight(1f))
+            Button(onClick = {
+                androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+                    "refresh_all_manual",
+                    androidx.work.ExistingWorkPolicy.REPLACE,
+                    androidx.work.OneTimeWorkRequestBuilder<com.lao2010.homeworkradar.work.ExtractWorker>()
+                        .setInputData(
+                            androidx.work.workDataOf(
+                                com.lao2010.homeworkradar.work.ExtractWorker.KEY_MANUAL to true
+                            )
+                        )
+                        .build()
+                )
+            }) { Text("重新整理") }
+        }
+        Spacer(Modifier.height(12.dp))
+        val filtered = if (onlyPending) items.filter { !it.confirmed && it.confidence < 0.7f } else items
+        if (filtered.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("暂无作业。\n先到「设置」页填 API Key，再到「调试」页注入消息测试。", lineHeight = 22.sp)
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(filtered, key = { it.id }) { hw -> HomeworkCard(context, hw) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeworkCard(context: Context, hw: HomeworkItem) {
+    val dao = AppContainer.database(context).dao()
+    val scope = rememberCoroutineScope()
+    val overdue = hw.deadline?.let {
+        runCatching {
+            LocalDateTime.parse(it, hwFmt).isBefore(LocalDateTime.now())
+        }.getOrDefault(false)
+    } ?: false
+    val lowConf = hw.confidence < 0.7f
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (hw.confirmed) MaterialTheme.colorScheme.surfaceVariant
+            else MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(hw.subject, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 13.sp)
+                }
+                Spacer(Modifier.width(8.dp))
+                if (lowConf && !hw.confirmed) {
+                    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.errorContainer) {
+                        Text(
+                            "待确认 ${"%.0f".format(hw.confidence * 100)}%",
+                            Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 12.sp
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Checkbox(checked = hw.confirmed, onCheckedChange = { scope.launch(Dispatchers.IO) { dao.setConfirmed(hw.id, it) } })
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(hw.task, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+            hw.detail?.let {
+                Spacer(Modifier.height(4.dp))
+                Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val deadlineText = hw.deadline ?: buildString {
+                    append("时间未定")
+                    hw.deadlineRaw?.let { append("（原文：$it）") }
+                }
+                Text(
+                    "截止：${if (overdue && !hw.confirmed) "⚠ $deadlineText（已过期）" else deadlineText}",
+                    fontSize = 13.sp,
+                    color = if (overdue && !hw.confirmed) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { scope.launch(Dispatchers.IO) { dao.deleteHomework(hw.id) } }) { Text("删除", fontSize = 12.sp) }
+            }
+            hw.quote?.let {
+                Text("原文：$it", fontSize = 12.sp, color = Color.Gray, lineHeight = 16.sp)
+            }
+        }
+    }
+}
+
+/* ---------- 设置页 ---------- */
+
+@Composable
+fun SettingsScreen(context: Context) {
+    var apiKey by remember { mutableStateOf(Prefs.apiKey(context)) }
+    var baseUrl by remember { mutableStateOf(Prefs.baseUrl(context)) }
+    var model by remember { mutableStateOf(Prefs.model(context)) }
+    var rules by remember { mutableStateOf(Prefs.customRules(context)) }
+    var savedTick by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var testOk by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    val listenerOn = remember { isListenerEnabled(context) }
+    val lastNotify = remember {
+        Prefs.lastNotifyTime(context).takeIf { it > 0 }?.let {
+            SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(it))
+        } ?: "从未收到"
+    }
+
+    fun openHelp() {
+        context.startActivity(Intent(context, HelpActivity::class.java))
+    }
+
+    /**
+     * 用输入框里的当前值发一次最小请求。
+     * 通过才落盘：避免把填错的值覆盖掉原来能用的配置。
+     */
+    fun runTest() {
+        if (testing) return
+        val key = apiKey.trim()
+        val url = baseUrl.trim().ifEmpty { GlmClient.DEFAULT_BASE_URL }
+        val m = model.trim().ifEmpty { GlmClient.DEFAULT_MODEL }
+        if (key.isBlank()) {
+            testOk = false
+            testResult = "请先填写 API Key"
+            return
+        }
+        testing = true
+        testResult = null
+        scope.launch {
+            val t0 = System.currentTimeMillis()
+            val r = GlmClient.chat(
+                key, m, "你是连接测试助手。", "请只回复：OK",
+                useJsonMode = false, baseUrl = url
+            )
+            val secs = String.format(Locale.US, "%.1f", (System.currentTimeMillis() - t0) / 1000.0)
+            testing = false
+            if (r.ok) {
+                Prefs.setApiKey(context, key)
+                Prefs.setBaseUrl(context, url)
+                Prefs.setModel(context, m)
+                apiKey = key; baseUrl = url; model = m
+                testOk = true
+                testResult = "连接成功（$secs 秒），配置已保存 ✓"
+            } else {
+                testOk = false
+                testResult = "连接失败（$secs 秒）：${r.error}"
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("设置", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            // 帮助入口：右上角 ? 图标
+            IconButton(onClick = { openHelp() }) {
+                Box(
+                    Modifier
+                        .size(24.dp)
+                        .border(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("?", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        Text("API 设置", fontWeight = FontWeight.Medium)
+        OutlinedTextField(
+            value = apiKey, onValueChange = { apiKey = it; savedTick = false },
+            label = { Text("API Key") },
+            placeholder = { Text("在 open.bigmodel.cn 获取") },
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+        )
+        Text(
+            "还没有 Key？点击查看免费教程",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clickable { openHelp() }
+        )
+        OutlinedTextField(
+            value = baseUrl, onValueChange = { baseUrl = it; savedTick = false },
+            label = { Text("接口地址") },
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+        )
+        OutlinedTextField(
+            value = model, onValueChange = { model = it; savedTick = false },
+            label = { Text("模型名") },
+            modifier = Modifier.fillMaxWidth(), singleLine = true,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = {
+                Prefs.setApiKey(context, apiKey.trim())
+                Prefs.setBaseUrl(context, baseUrl.trim().ifEmpty { GlmClient.DEFAULT_BASE_URL })
+                Prefs.setModel(context, model.trim().ifEmpty { GlmClient.DEFAULT_MODEL })
+                Prefs.setCustomRules(context, rules)
+                savedTick = true
+            }) { Text("保存") }
+            OutlinedButton(enabled = !testing, onClick = { runTest() }) {
+                Text(if (testing) "测试中…" else "测试连接")
+            }
+        }
+        if (savedTick) {
+            Text("已保存 ✓", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
+        }
+        testResult?.let {
+            Text(
+                it, fontSize = 13.sp, lineHeight = 18.sp,
+                color = if (testOk) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.error
+            )
+        }
+
+        HorizontalDivider()
+
+        Text("自定义处理规则", fontWeight = FontWeight.Medium)
+        Text(
+            "每行一条，会原样追加到给 AI 的提示词末尾，优先级最高。下次重整时生效。",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedTextField(
+            value = rules, onValueChange = { rules = it; savedTick = false },
+            placeholder = { Text(
+                "示例：\n内容为[图片]或[链接]的消息一律忽略\n所有作业默认当天 20:00 截止\n只关心语数英三科的作业",
+                fontSize = 12.sp
+            ) },
+            modifier = Modifier.fillMaxWidth().height(150.dp),
+        )
+        Text(
+            "修改后点上方「保存」生效",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        HorizontalDivider()
+
+        Text("通知监听状态", fontWeight = FontWeight.Medium)
+        Text(
+            if (listenerOn) "✓ 已授权" else "✗ 未授权（收不到任何群消息）",
+            color = if (listenerOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+        )
+        Text("最近一次收到通知：$lastNotify", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!listenerOn) {
+            Button(onClick = {
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }) { Text("去系统设置授予「通知使用权」") }
+        }
+
+        HorizontalDivider()
+        Text(
+            "说明：QQ 群消息会原样发送到所配置的模型接口。有新消息时自动重新整理当天清单；" +
+                "也可以在「作业」页手动点「重新整理」。", fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 19.sp
+        )
+    }
+}
+
+/* ---------- 调试注入页 ---------- */
+
+@Composable
+fun DebugScreen(context: Context) {
+    val dao = AppContainer.database(context).dao()
+    var groupName by remember { mutableStateOf("") }
+    var msgText by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val batches by dao.recentBatches().collectAsState(initial = emptyList())
+
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("调试注入", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("粘贴消息样本（每行一条，格式：发送者: 内容），跳过攒批立即抽取。", fontSize = 13.sp)
+
+        OutlinedTextField(
+            value = groupName, onValueChange = { groupName = it },
+            label = { Text("群名") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+        )
+        OutlinedTextField(
+            value = msgText, onValueChange = { msgText = it },
+            label = { Text("消息样本，每行一条") },
+            modifier = Modifier.fillMaxWidth().height(160.dp),
+        )
+        Button(
+            enabled = groupName.isNotBlank() && msgText.isNotBlank(),
+            onClick = {
+                val lines = msgText.lines().filter { it.isNotBlank() }
+                result = "已注入 ${lines.size} 条，正在抽取…（看 logcat tag=ExtractWorker）"
+                val key = groupName.trim().replace(Regex("[^\\u4e00-\\u9fa5a-zA-Z0-9]"), "")
+                    .ifEmpty { groupName.trim() }
+                scope.launch(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    lines.forEachIndexed { i, line ->
+                        val sep = listOf(": ", "：", ":").firstOrNull { line.contains(it) }
+                        val sender = sep?.let { line.substringBefore(it).trim() } ?: "未知"
+                        val content = sep?.let { line.substringAfter(it).trim() } ?: line
+                        dao.insertMessage(
+                            com.lao2010.homeworkradar.data.RawMessage(
+                                groupKey = key, groupName = groupName.trim(),
+                                sender = sender, content = content,
+                                postTime = now - (lines.size - i) * 1000L,
+                                contentHash = "%064x".format((key + sender + content + now + i).hashCode().toLong()),
+                            )
+                        )
+                    }
+                    androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+                        "refresh_${key}_manual",
+                        androidx.work.ExistingWorkPolicy.REPLACE,
+                        androidx.work.OneTimeWorkRequestBuilder<com.lao2010.homeworkradar.work.ExtractWorker>()
+                            .setInputData(
+                                androidx.work.workDataOf(
+                                    com.lao2010.homeworkradar.work.ExtractWorker.KEY_GROUP to key,
+                                    com.lao2010.homeworkradar.work.ExtractWorker.KEY_MANUAL to true,
+                                )
+                            )
+                            .build()
+                    )
+                }
+            }
+        ) { Text("注入并立即抽取") }
+        if (result.isNotBlank()) Text(result, fontSize = 13.sp, color = Color(0xFF2E7D32))
+
+        HorizontalDivider()
+        Text("最近批次", fontWeight = FontWeight.Medium)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(batches) { b -> BatchRow(b) }
+        }
+    }
+}
+
+@Composable
+private fun BatchRow(b: ExtractionBatch) {
+    val color = when (b.status) {
+        "DONE" -> Color(0xFF2E7D32)
+        "FAILED" -> MaterialTheme.colorScheme.error
+        else -> Color(0xFFB26A00)
+    }
+    Column {
+        Text(
+            "#${b.id} ${b.groupName} · ${b.messageCount}条 · ${b.status}",
+            fontSize = 13.sp, color = color
+        )
+        b.error?.let { Text("错误：$it", fontSize = 12.sp, color = Color.Gray, lineHeight = 15.sp) }
+    }
+}
+
+/* ---------- 记录页：当天监听到的原始消息（可编辑） ---------- */
+
+/** 记录编辑对话框状态：existing != null 为修改，null 为新增 */
+private class RecordEditState(
+    val existing: com.lao2010.homeworkradar.data.RawMessage?,
+    val groupKey: String,
+    val groupName: String,
+)
+
+@Composable
+fun RecordsScreen(context: Context) {
+    val dao = AppContainer.database(context).dao()
+    val scope = rememberCoroutineScope()
+    val startOfDay = remember { com.lao2010.homeworkradar.work.HomeworkRefresher.startOfDayMillis() }
+    val messages by dao.todayMessagesFlow(startOfDay).collectAsState(initial = emptyList())
+    var editing by remember { mutableStateOf<RecordEditState?>(null) }
+
+    val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+
+    /** 编辑/删除/新增后，自动触发该群立即重整，让作业清单跟上改动 */
+    fun triggerRefresh(groupKey: String) {
+        androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+            "refresh_${groupKey}_manual",
+            androidx.work.ExistingWorkPolicy.REPLACE,
+            androidx.work.OneTimeWorkRequestBuilder<com.lao2010.homeworkradar.work.ExtractWorker>()
+                .setInputData(
+                    androidx.work.workDataOf(
+                        com.lao2010.homeworkradar.work.ExtractWorker.KEY_GROUP to groupKey,
+                        com.lao2010.homeworkradar.work.ExtractWorker.KEY_MANUAL to true,
+                    )
+                )
+                .build()
+        )
+    }
+
+    editing?.let { state -> RecordEditDialog(
+        state = state,
+        onDismiss = { editing = null },
+        onSave = { sender, content ->
+            val st = state
+            scope.launch(Dispatchers.IO) {
+                if (st.existing != null) {
+                    dao.updateMessage(st.existing.copy(sender = sender, content = content))
+                } else {
+                    val now = System.currentTimeMillis()
+                    dao.insertMessage(
+                        com.lao2010.homeworkradar.data.RawMessage(
+                            groupKey = st.groupKey,
+                            groupName = st.groupName,
+                            sender = sender,
+                            content = content,
+                            postTime = now,
+                            contentHash = "manual_$now",
+                        )
+                    )
+                }
+                triggerRefresh(st.groupKey)
+            }
+            editing = null
+        },
+    ) }
+
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("记录", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        val groupCount = messages.map { it.groupKey }.distinct().size
+        Text(
+            "今天共收到 ${messages.size} 条消息，来自 $groupCount 个群",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(12.dp))
+
+        if (messages.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("今天还没有收到任何消息。\n确认已授予「通知使用权」，且有群消息进来。", lineHeight = 22.sp)
+            }
+        } else {
+            // 按群分组，组间保持最新消息在前；组内按时间正序，符合聊天阅读习惯
+            val byGroup = remember(messages) {
+                messages.groupBy { it.groupKey }.map { (key, msgs) ->
+                    key to msgs.sortedBy { it.postTime }
+                }
+            }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(byGroup, key = { it.first }) { pair ->
+                    val (key, msgs) = pair
+                    Card {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    msgs.first().groupName,
+                                    fontWeight = FontWeight.Bold, fontSize = 15.sp
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    "${msgs.size} 条",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            msgs.forEach { m ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        timeFmt.format(Date(m.postTime)),
+                                        fontSize = 12.sp, color = Color.Gray
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(m.sender, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Spacer(Modifier.weight(1f))
+                                    // 删除该条记录
+                                    TextButton(onClick = {
+                                        scope.launch(Dispatchers.IO) {
+                                            dao.deleteMessage(m.id)
+                                            triggerRefresh(key)
+                                        }
+                                    }) { Text("删除", fontSize = 11.sp) }
+                                }
+                                // 点击内容进入编辑
+                                Text(
+                                    m.content,
+                                    fontSize = 14.sp, lineHeight = 19.sp,
+                                    modifier = Modifier.clickable {
+                                        editing = RecordEditState(m, key, m.groupName)
+                                    }
+                                )
+                                Spacer(Modifier.height(6.dp))
+                            }
+                            // 手动补录一条（老师撤回/监听漏掉时用）
+                            TextButton(onClick = {
+                                editing = RecordEditState(null, key, msgs.first().groupName)
+                            }) { Text("+ 添加一条", fontSize = 13.sp) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordEditDialog(
+    state: RecordEditState,
+    onDismiss: () -> Unit,
+    onSave: (sender: String, content: String) -> Unit,
+) {
+    var sender by remember { mutableStateOf(state.existing?.sender ?: "") }
+    var content by remember { mutableStateOf(state.existing?.content ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(if (state.existing != null) "修改记录 · ${state.groupName}" else "添加记录 · ${state.groupName}")
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = sender, onValueChange = { sender = it },
+                    label = { Text("发送者") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = content, onValueChange = { content = it },
+                    label = { Text("消息内容") },
+                    modifier = Modifier.fillMaxWidth().height(140.dp),
+                )
+                Text(
+                    "保存后会自动重新整理该群作业",
+                    fontSize = 12.sp, color = Color.Gray
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = sender.isNotBlank() && content.isNotBlank(),
+                onClick = { onSave(sender.trim(), content.trim()) }
+            ) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
+}
