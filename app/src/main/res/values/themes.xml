@@ -1,0 +1,7 @@
+<resources>
+    <!-- 浅色主题；深色模式见 values-night/themes.xml（同名单独覆盖 parent） -->
+<style name="Theme.HomeworkRadar" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
