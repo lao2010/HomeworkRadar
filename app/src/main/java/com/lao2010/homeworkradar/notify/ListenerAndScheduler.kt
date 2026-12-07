@@ -17,17 +17,24 @@ import kotlinx.coroutines.launch
 import java.security.MessageDigest
 
 /**
- * 3 秒轮询循环：检查今天各群是否有新消息（postTime 超过上次已重整标记），
- * 有则全量重整。自动模式带 15 秒节流，防止消息连发时打爆 API。
+ * 3 秒轮询循环。触发逻辑用「待整理变量」控制（每群一份，即 Prefs.extractedUpTo）：
+ * - 检测：该群最新消息自增 id > 已整理标记（已整理内容与未整理内容不同）→ 变量置高。
+ *   用消息 id 而非时间戳当游标：同一秒多条消息、系统时钟漂移都不会漏
+ * - 变量高 → 触发整理；开始整理时以本次消息快照的最大 id 作为新的已整理标记（变量置低）
+ * - 整理期间新到的消息不包含在快照里，整理完成后它们的时间仍高于标记 → 变量再次置高，下轮继续
+ * - 变量低（无新内容）→ 不整理。无时间节流，靠变量本身防止重复触发；
+ *   同一群正在整理时（organizing 防重入）本轮跳过。
  * 循环挂在通知监听服务和主 Activity 进程上，进程死掉后任一入口唤醒即恢复。
  */
 object RefreshLoop {
 
     private const val CHECK_INTERVAL_MS = 3_000L
-    private const val MIN_AUTO_INTERVAL_MS = 5_000L
 
     @Volatile private var started = false
-    @Volatile private var lastAutoRun = 0L
+
+    /** 正在整理的群（防止对同群并发触发两次整理） */
+    private val organizing: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -51,12 +58,13 @@ object RefreshLoop {
         val dao = AppContainer.database(context).dao()
         val start = HomeworkRefresher.startOfDayMillis()
         for (groupKey in dao.todayGroups(start)) {
-            val latest = dao.latestPostTime(groupKey, start) ?: continue
-            if (latest > Prefs.extractedUpTo(context, groupKey) &&
-                System.currentTimeMillis() - lastAutoRun >= MIN_AUTO_INTERVAL_MS
-            ) {
-                lastAutoRun = System.currentTimeMillis()
-                HomeworkRefresher.refreshGroup(context, groupKey, isManual = false)
+            val cursor = dao.latestId(groupKey, start) ?: continue
+            if (cursor > Prefs.extractedUpTo(context, groupKey) && organizing.add(groupKey)) {
+                try {
+                    HomeworkRefresher.refreshGroup(context, groupKey, isManual = false)
+                } finally {
+                    organizing.remove(groupKey)
+                }
             }
         }
     }

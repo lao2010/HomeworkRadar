@@ -6,6 +6,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -77,7 +78,32 @@ fun HomeworkScreen(context: Context) {
             }) { Text("重新整理") }
         }
         Spacer(Modifier.height(12.dp))
-        val filtered = if (onlyPending) items.filter { !it.confirmed && it.confidence < 0.7f } else items
+        // 科目筛选：全部 + 各科目（去重）
+        val subjects = remember(items) { items.map { it.subject }.distinct() }
+        var subjectFilter by remember { mutableStateOf<String?>(null) }
+        if (subjects.size > 1) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = subjectFilter == null,
+                    onClick = { subjectFilter = null },
+                    label = { Text("全部") },
+                )
+                subjects.forEach { s ->
+                    FilterChip(
+                        selected = subjectFilter == s,
+                        onClick = { subjectFilter = if (subjectFilter == s) null else s },
+                        label = { Text(s) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        val filtered = items
+            .filter { subjectFilter == null || it.subject == subjectFilter }
+            .let { if (onlyPending) it.filter { hw -> !hw.confirmed && hw.confidence < 0.7f } else it }
         if (filtered.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("暂无作业。\n先到「设置」页填 API Key，再到「调试」页注入消息测试。", lineHeight = 22.sp)
@@ -116,6 +142,14 @@ private fun HomeworkCard(context: Context, hw: HomeworkItem) {
                     Text(hw.subject, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 13.sp)
                 }
                 Spacer(Modifier.width(8.dp))
+                if (hw.done) {
+                    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
+                        Text(
+                            "已完成",
+                            Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 12.sp
+                        )
+                    }
+                }
                 if (lowConf && !hw.confirmed) {
                     Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.errorContainer) {
                         Text(
@@ -319,8 +353,10 @@ fun SettingsScreen(context: Context) {
 
         HorizontalDivider()
         Text(
-            "说明：QQ 群消息会原样发送到所配置的模型接口。有新消息时自动重新整理当天清单；" +
-                "也可以在「作业」页手动点「重新整理」。", fontSize = 13.sp,
+            "模型提供商请务必选择你信任的。本 App 默认接入智谱（open.bigmodel.cn），" +
+                "仅因开发者本人信任而选用；群消息会原样发送到所配置的模型接口，可能涉及你的隐私信息。" +
+                "若你不信任智谱，请勿使用本软件。接口地址可自行更换为任何 OpenAI 兼容服务。",
+            fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 19.sp
         )
     }
@@ -347,14 +383,15 @@ fun DebugScreen(context: Context) {
         )
         OutlinedTextField(
             value = msgText, onValueChange = { msgText = it },
-            label = { Text("消息样本，每行一条") },
+            label = { Text("消息补充，每行一条") },
             modifier = Modifier.fillMaxWidth().height(160.dp),
         )
         Button(
             enabled = groupName.isNotBlank() && msgText.isNotBlank(),
             onClick = {
                 val lines = msgText.lines().filter { it.isNotBlank() }
-                result = "已注入 ${lines.size} 条，正在抽取…（看 logcat tag=ExtractWorker）"
+                result = "已补充 ${lines.size} 条，正在抽取…（看 logcat tag=ExtractWorker）"
+                msgText = "" // 只清消息内容，群名保留（方便同群连续补充）
                 val key = groupName.trim().replace(Regex("[^\\u4e00-\\u9fa5a-zA-Z0-9]"), "")
                     .ifEmpty { groupName.trim() }
                 scope.launch(Dispatchers.IO) {
