@@ -23,20 +23,26 @@ object Prompt {
 请输出该群今天作业任务的【完整最终清单】——不是增量抽取，而是把当天所有布置、补充、修改、取消的消息归并成最终状态。
 输出严格的 JSON 对象 {"items": [...]}；今天没有作业则输出 {"items": []}。每条作业包含：
 - subject: 科目/课程名，无法判断时用群名
+- kind: 条目类型，取值 daily（普通当天作业）/ weekend（周末作业）/ holiday（假期作业）/ longterm（长期作业），缺省视为 daily
 - task: 作业内容一句话概括（若当天发生过修改，给修改后的最终描述）
 - detail: 具体要求细节（原文摘录合并，没有则 null）
 - deadline: 统一为 "YYYY-MM-DD HH:mm"；只有日期默认 23:59；无法解析则 null，并把原文表述写进 deadline_raw
 - deadline_raw: 原文中的时间表述（没有则 null）
 - source_group: 来源群名
 - confidence: 0到1之间的数字
+- done: 布尔值，该作业是否已完成。今天消息里明确说已完成/已检查/对完答案/交了等则 true，否则 false；若下方附有历史作业清单，可结合清单中的完成状态判断
 - quote: 支撑判断的原文片段（可拼接多条相关消息）
 规则：
 1. 一条消息含多项作业要拆成多条
-2. 同一科目当天多次消息（布置/补充要求/修改页码/推迟时间）必须合并为一条最终条目，以最新消息为准
+2. 同一科目当天针对【同一项作业】的多次消息（补充要求/修改页码/推迟时间/取消）必须合并为一条最终条目，以最新消息为准；但同一科目若有多项【不同的作业】（如书面作业和卷子、两个不同页码范围），必须分别输出为独立条目，不得合并
 3. 已明确取消的作业不要出现在清单里；明确说"不用做"的部分从 detail 中去掉
 4. "上面说的""刚才那个"等指代必须结合全部消息判断，仍无法确定则 confidence ≤ 0.3
 5. 相对日期（明天/下周一/本周五）必须按今天的日期 $today 换算成绝对日期
 6. 只输出 JSON，不要任何解释
+7. 周末作业、假期作业（寒暑假、小长假等）、长期作业（持续多天或没有明确当天截止的任务）必须作为【独立条目】单独输出，kind 分别填 weekend / holiday / longterm；不要把它们与当天的一次性作业合并，也不要因为消息恰好发在今天就当成当天任务
+8. 上述条目的 task / detail / quote 必须尽量保留消息原文的完整表述，不要改写、缩写或拆分；截止时间无法确定时 deadline 填 null，并把原文的时间表述放进 deadline_raw
+9. 上述条目是否保留由你判断：明显与作业无关、已明确取消或已完成的不要输出；判断不了的保留，confidence 给低值（≤0.3）
+10. 若用户消息末尾附有【当前作业清单（历史留存）】，那是此前整理、用户未删除的条目。请结合它们：仍然有效的条目必须继续输出（沿用原文表述），已被明确完成/取消/被新任务取代的不再输出；每条按上一条规则标注 done。清单仅供对照，不要原样照抄无关条目
 """.trim()
 
         val rules = customRules?.trim().takeUnless { it.isNullOrEmpty() }
@@ -47,24 +53,31 @@ object Prompt {
         }
     }
 
-    /** 消息行格式：【群名】yyyy-MM-dd HH:mm 发送者: 内容 */
-    fun user(groupName: String, lines: List<String>): String = buildString {
+    /** 消息行格式：【群名】yyyy-MM-dd HH:mm 发送者: 内容；existing 为历史留存清单（手动重整时附上） */
+    fun user(groupName: String, lines: List<String>, existing: List<String> = emptyList()): String = buildString {
         appendLine("群名：$groupName")
         appendLine("以下按时间顺序排列的该群今天全部消息（同一发送者紧邻的行可能是长消息分段，可拼接理解）：")
         appendLine()
         lines.forEach { appendLine(it) }
+        if (existing.isNotEmpty()) {
+            appendLine()
+            appendLine("【当前作业清单（历史留存，用户未删除）】：")
+            existing.forEach { appendLine(it) }
+        }
     }
 }
 
 @Serializable
 data class ExtractedItem(
     val subject: String = "未知",
+    val kind: String = "daily",
     val task: String = "",
     val detail: String? = null,
     val deadline: String? = null,
     @SerialName("deadline_raw") val deadlineRaw: String? = null,
     @SerialName("source_group") val sourceGroup: String? = null,
     val confidence: Double = 0.5,
+    val done: Boolean = false,
     val quote: String? = null,
 )
 
@@ -72,6 +85,8 @@ data class ExtractedItem(
 object ExtractParser {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    private val KINDS = setOf("daily", "weekend", "holiday", "longterm")
 
     fun parse(content: String): List<ExtractedItem> {
         var text = content.trim()
@@ -101,6 +116,7 @@ object ExtractParser {
             .filter { it.task.isNotBlank() }
             .map {
                 it.copy(
+                    kind = it.kind.trim().lowercase().takeIf { k -> k in KINDS } ?: "daily",
                     confidence = it.confidence.coerceIn(0.0, 1.0),
                     deadline = normalizeDeadline(it.deadline),
                 )

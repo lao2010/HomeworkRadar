@@ -12,8 +12,8 @@ import java.time.format.DateTimeFormatter
 
 /**
  * 全量重整核心逻辑。同一份实现服务三个入口：
- * 1. 3 秒轮询循环（RefreshLoop，带 15s 节流）
- * 2. 手动「重新整理」按钮（Worker 即时触发，不节流）
+ * 1. 3 秒轮询循环（RefreshLoop，按待整理变量触发）
+ * 2. 手动「重新整理」按钮（Worker 即时触发，总是执行）
  * 3. 调试注入页
  *
  * 语义：每次把该群【今天全部消息】发给 LLM，要求完整最终清单，替换式入库。
@@ -45,7 +45,7 @@ object HomeworkRefresher {
             return Summary(groupKey, groupName, true, "今天没有消息")
         }
 
-        val latest = messages.last().postTime
+        val latest = messages.maxOf { it.id } // 快照里最大消息 id，作为新的已整理标记
         if (!isManual && latest <= Prefs.extractedUpTo(ctx, groupKey)) {
             return Summary(groupKey, groupName, true, "无新消息，跳过")
         }
@@ -68,7 +68,19 @@ object HomeworkRefresher {
 
         val baseDate = LocalDate.now()
         val systemPrompt = Prompt.system(baseDate, Prefs.customRules(ctx))
-        val userPrompt = Prompt.user(groupName, lines)
+        // 手动重整：把用户未删除的全部历史条目一并发给 AI，让它判断去留并标注完成状态
+        val priorAll = if (isManual) dao.allHomeworkOf(groupKey) else emptyList()
+        val existingLines = if (isManual) priorAll.map {
+            buildString {
+                append("- ")
+                append(if (it.done) "✅已完成" else "未完成")
+                append(" · ").append(it.subject)
+                append(" · ").append(it.task)
+                it.deadline?.let { d -> append(" · 截止 ").append(d) }
+                it.detail?.let { d -> append(" · ").append(d) }
+            }
+        } else emptyList()
+        val userPrompt = Prompt.user(groupName, lines, existingLines)
 
         // 第一次：JSON 模式 + 关闭深度思考（快且稳）；失败则开思考、关 json_mode 重试
         var call = GlmClient.chat(apiKey, Prefs.model(ctx), systemPrompt, userPrompt,
@@ -91,23 +103,37 @@ object HomeworkRefresher {
             val dateStr = baseDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
             val db = AppContainer.database(ctx)
             db.withTransaction {
-                // 替换式入库：按 (subject, task) 保留用户已确认状态
-                val old = dao.homeworkForDay(groupKey, dateStr)
-                val confirmedKeys = old.filter { it.confirmed }
+                // prior：用户未删除的全部历史条目（手动重整时也发给过 AI）
+                val prior = dao.allHomeworkOf(groupKey)
+                val confirmedKeys = prior.filter { it.confirmed && it.messageDate == dateStr }
                     .map { it.subject to it.task }.toSet()
-                dao.deleteHomeworkForDay(groupKey, dateStr)
-                dao.insertHomework(items.map {
+                dao.deleteHomeworkForDay(groupKey, dateStr) // 只清当天的 daily 条目
+
+                val priorByKey = prior.associateBy { it.subject to it.task }
+                dao.insertHomework(items.mapNotNull {
+                    val kind = it.kind
+                    val key = it.subject.ifBlank { groupName } to it.task
+                    val old = priorByKey[key]
+                    if (old != null && old.kind != "daily") {
+                        // 特殊条目（周末/假期/长期）跨天留存：保留原记录，仅同步 AI 新判定的完成状态
+                        if (old.done != it.done) dao.setDone(old.id, it.done)
+                        return@mapNotNull null
+                    }
+                    // 当天条目 / 历史条目的今天版本：删旧插新（确认状态沿用）
+                    if (old != null) dao.deleteHomework(old.id)
                     HomeworkItem(
                         groupKey = groupKey,
-                        subject = it.subject.ifBlank { groupName },
+                        subject = key.first,
+                        kind = kind,
                         task = it.task,
                         detail = it.detail,
                         deadline = it.deadline,
                         deadlineRaw = it.deadlineRaw,
                         sourceGroup = it.sourceGroup ?: groupName,
                         confidence = it.confidence.toFloat(),
+                        done = it.done,
                         quote = it.quote,
-                        confirmed = (it.subject.ifBlank { groupName } to it.task) in confirmedKeys,
+                        confirmed = old?.confirmed == true || key in confirmedKeys,
                         messageDate = dateStr,
                         createdAt = System.currentTimeMillis(),
                     )

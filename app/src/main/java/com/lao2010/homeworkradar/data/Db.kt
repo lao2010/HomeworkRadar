@@ -39,12 +39,14 @@ data class HomeworkItem(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val groupKey: String,
     val subject: String,
+    val kind: String = "daily",          // daily / weekend / holiday / longterm
     val task: String,
     val detail: String? = null,
     val deadline: String? = null,        // "YYYY-MM-DD HH:mm"
     val deadlineRaw: String? = null,
     val sourceGroup: String,
     val confidence: Float,
+    val done: Boolean = false,           // AI 判定的完成状态
     val quote: String? = null,
     val confirmed: Boolean = false,
     val messageDate: String,             // 所属日期（全量重整按 天+群 整体替换）
@@ -79,8 +81,9 @@ interface HomeworkDao {
     @Query("SELECT * FROM raw_message WHERE postTime >= :startOfDay ORDER BY postTime DESC")
     fun todayMessagesFlow(startOfDay: Long): Flow<List<RawMessage>>
 
-    @Query("SELECT MAX(postTime) FROM raw_message WHERE groupKey = :groupKey AND postTime >= :startOfDay")
-    suspend fun latestPostTime(groupKey: String, startOfDay: Long): Long?
+    /** 该群今天最新一条消息的自增 id（待整理变量用 id 做游标，规避同秒消息与时钟漂移） */
+    @Query("SELECT MAX(id) FROM raw_message WHERE groupKey = :groupKey AND postTime >= :startOfDay")
+    suspend fun latestId(groupKey: String, startOfDay: Long): Long?
 
     @Query("SELECT groupName FROM raw_message WHERE groupKey = :groupKey ORDER BY postTime DESC LIMIT 1")
     suspend fun groupNameOf(groupKey: String): String?
@@ -97,8 +100,12 @@ interface HomeworkDao {
     @Query("SELECT * FROM homework_item WHERE groupKey = :groupKey AND messageDate = :date")
     suspend fun homeworkForDay(groupKey: String, date: String): List<HomeworkItem>
 
-    @Query("DELETE FROM homework_item WHERE groupKey = :groupKey AND messageDate = :date")
+    @Query("DELETE FROM homework_item WHERE groupKey = :groupKey AND messageDate = :date AND kind = 'daily'")
     suspend fun deleteHomeworkForDay(groupKey: String, date: String)
+
+    /** 该群全部条目（手动重整时附给 AI 的历史清单） */
+    @Query("SELECT * FROM homework_item WHERE groupKey = :groupKey")
+    suspend fun allHomeworkOf(groupKey: String): List<HomeworkItem>
 
     @Insert
     suspend fun insertHomework(items: List<HomeworkItem>)
@@ -109,6 +116,9 @@ interface HomeworkDao {
     @Query("UPDATE homework_item SET confirmed = :confirmed WHERE id = :id")
     suspend fun setConfirmed(id: Long, confirmed: Boolean)
 
+    @Query("UPDATE homework_item SET done = :done WHERE id = :id")
+    suspend fun setDone(id: Long, done: Boolean)
+
     @Query("DELETE FROM homework_item WHERE id = :id")
     suspend fun deleteHomework(id: Long)
 }
@@ -117,7 +127,7 @@ interface HomeworkDao {
 
 @Database(
     entities = [RawMessage::class, ExtractionBatch::class, HomeworkItem::class],
-    version = 2,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -166,10 +176,10 @@ object Prefs {
     fun customRules(context: Context) = sp(context).getString("custom_rules", "") ?: ""
     fun setCustomRules(context: Context, v: String) = sp(context).edit().putString("custom_rules", v).apply()
 
-    /** 每群已重整到的消息时间戳（全量重整的新消息检测标记） */
+    /** 每群已整理到的消息自增 id（待整理变量：新消息 id 高于此标记即置高） */
     fun extractedUpTo(context: Context, groupKey: String) =
-        sp(context).getLong("up_to_$groupKey", 0L)
+        sp(context).getLong("cursor_$groupKey", 0L)
 
     fun setExtractedUpTo(context: Context, groupKey: String, v: Long) =
-        sp(context).edit().putLong("up_to_$groupKey", v).apply()
+        sp(context).edit().putLong("cursor_$groupKey", v).apply()
 }
