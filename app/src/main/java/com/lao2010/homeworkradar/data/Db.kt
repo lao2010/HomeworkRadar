@@ -94,8 +94,13 @@ interface HomeworkDao {
     @Query("UPDATE extraction_batch SET status = :status, finishedAt = :finishedAt, error = :error, responseRaw = :responseRaw WHERE id = :id")
     suspend fun finishBatch(id: Long, status: String, finishedAt: Long, error: String?, responseRaw: String?)
 
-    @Query("SELECT * FROM extraction_batch ORDER BY createdAt DESC LIMIT 20")
+    /** 最近 5 次抽取记录（注入记录只保留最近 5 条） */
+    @Query("SELECT * FROM extraction_batch ORDER BY createdAt DESC LIMIT 5")
     fun recentBatches(): Flow<List<ExtractionBatch>>
+
+    /** 清理旧批次，库内只留最近 5 条 */
+    @Query("DELETE FROM extraction_batch WHERE id NOT IN (SELECT id FROM extraction_batch ORDER BY createdAt DESC LIMIT 5)")
+    suspend fun pruneBatches()
 
     @Query("SELECT * FROM homework_item WHERE groupKey = :groupKey AND messageDate = :date")
     suspend fun homeworkForDay(groupKey: String, date: String): List<HomeworkItem>

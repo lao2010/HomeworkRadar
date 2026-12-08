@@ -19,7 +19,8 @@ object GlmClient {
     const val DEFAULT_MODEL = "glm-4.7-flash"
 
     private const val CONNECT_TIMEOUT = 15_000
-    private const val READ_TIMEOUT = 90_000
+    /** 非流式请求服务器生成完才回包，readTimeout 即生成总时长上限：输出超 3 分钟自动停止 */
+    private const val READ_TIMEOUT = 180_000
 
     @Serializable
     data class ChatResult(val content: String)
@@ -74,7 +75,7 @@ object GlmClient {
     /**
      * 强制思考、不接受 thinking.type=disabled 的系列。
      * 官方文档列的是 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX，按前缀匹配。
-     * 名单过期不要紧：漏网的会触发 1210，由 chat() 里的重发兜底。
+     * 名单过期不要紧：漏网的会触发 1210，由 chat() 里的重发兑底。
      */
     private fun alwaysThinks(model: String): Boolean {
         val m = model.lowercase()

@@ -141,12 +141,14 @@ object HomeworkRefresher {
             }
             Prefs.setExtractedUpTo(ctx, groupKey, latest)
             dao.finishBatch(batchId, "DONE", System.currentTimeMillis(), null, raw)
+            dao.pruneBatches()
             Log.i(TAG, "批次#$batchId 完成，清单 ${items.size} 条作业")
             Summary(groupKey, groupName, true, "清单 ${items.size} 条作业（来自 ${messages.size} 条消息）")
         } catch (e: Exception) {
             Log.e(TAG, "批次#$batchId JSON 解析失败，原文已存批次记录", e)
             dao.finishBatch(batchId, "FAILED", System.currentTimeMillis(),
                 "JSON解析失败: ${e.message}", raw)
+            dao.pruneBatches()
             Summary(groupKey, groupName, false, "解析失败（原文已存批次记录，可手动重试）")
         }
     }
