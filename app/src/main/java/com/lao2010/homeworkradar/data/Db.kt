@@ -126,6 +126,13 @@ interface HomeworkDao {
 
     @Query("DELETE FROM homework_item WHERE id = :id")
     suspend fun deleteHomework(id: Long)
+
+    /** 常驻通知仪表盘：作业总数 / 已完成数（无作业时 UI 显示 100%） */
+    @Query("SELECT COUNT(*) FROM homework_item")
+    suspend fun homeworkCount(): Int
+
+    @Query("SELECT COUNT(*) FROM homework_item WHERE done = 1")
+    suspend fun homeworkDoneCount(): Int
 }
 
 /* ---------- Database ---------- */
@@ -164,6 +171,11 @@ object Prefs {
     fun apiKey(context: Context) = sp(context).getString("api_key", "") ?: ""
     fun setApiKey(context: Context, v: String) = sp(context).edit().putString("api_key", v).apply()
 
+    /** 首次运行设置向导是否已完成 */
+    fun onboardingDone(context: Context) = sp(context).getBoolean("onboarding_done", false)
+    fun setOnboardingDone(context: Context, v: Boolean) =
+        sp(context).edit().putBoolean("onboarding_done", v).apply()
+
     fun model(context: Context) =
         sp(context).getString("model", GlmClient.DEFAULT_MODEL) ?: GlmClient.DEFAULT_MODEL
     fun setModel(context: Context, v: String) = sp(context).edit().putString("model", v).apply()
@@ -171,8 +183,7 @@ object Prefs {
     /** 接口地址，默认智谱 OpenAI 兼容接口 */
     fun baseUrl(context: Context) =
         sp(context).getString("base_url", GlmClient.DEFAULT_BASE_URL) ?: GlmClient.DEFAULT_BASE_URL
-    fun setBaseUrl(context: Context, v: String) =
-        sp(context).edit().putString("base_url", v).apply()
+    fun setBaseUrl(context: Context, v: String) = sp(context).edit().putString("base_url", v).apply()
 
     fun lastNotifyTime(context: Context) = sp(context).getLong("last_notify_time", 0L)
     fun setLastNotifyTime(context: Context, v: Long) = sp(context).edit().putLong("last_notify_time", v).apply()
