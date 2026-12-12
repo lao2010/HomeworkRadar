@@ -1,9 +1,17 @@
 package com.lao2010.homeworkradar.notify
 
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.lao2010.homeworkradar.MainActivity
+import com.lao2010.homeworkradar.R
 import com.lao2010.homeworkradar.data.AppContainer
 import com.lao2010.homeworkradar.data.Prefs
 import com.lao2010.homeworkradar.data.RawMessage
@@ -29,6 +37,10 @@ import java.security.MessageDigest
 object RefreshLoop {
 
     private const val CHECK_INTERVAL_MS = 3_000L
+
+    /** 常驻前台通知的通道 / id（监听服务保活）。v2：MIN 档在状态栏不可见，升 LOW 并换 id */
+    const val KEEP_CHANNEL = "keepalive_v2"
+    const val KEEP_ID = 1001
 
     @Volatile private var started = false
 
@@ -81,7 +93,68 @@ class HomeworkNotificationListener : NotificationListenerService() {
 
     override fun onCreate() {
         super.onCreate()
+        startKeepAliveForeground()
+        startStatusTicker()
         RefreshLoop.start(this)
+    }
+
+    /** 被系统杀掉后自动拉起（系统对 START_STICKY 服务重启） */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        return START_STICKY
+    }
+
+    /**
+     * 前台服务常驻：监听服务升为前台进程，系统杀它下手最轻。
+     * 通知用 IMPORTANCE_LOW（抽屉可见、无声无横幅）；targetSdk 34 必须声明 specialUse 类型。
+     * 内容实时刷新：HH:mm:ss · 作业完成百分比（无作业显示 100%）。
+     */
+    private fun startKeepAliveForeground() {
+        val nm = getSystemService(NotificationManager::class.java)
+        // IMPORTANCE_MIN 在状态栏不渲染（很多 ROM 直接隐藏）；LOW 档：抽屉可见、无声无横幅。
+        // 渠道重要性创建后不可改，所以用新 id 覆盖旧版 MIN 渠道。
+        nm.deleteNotificationChannel("keepalive")
+        nm.createNotificationChannel(
+            NotificationChannel(RefreshLoop.KEEP_CHANNEL, "后台保活", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "常驻通知：保活 + 实时显示时间与作业完成度"
+                setShowBadge(false)
+            }
+        )
+        updateKeepNotification("正在监听群消息，点按打开")
+    }
+
+    /** 用指定文案重建并刷新常驻通知 */
+    private fun updateKeepNotification(text: String) {
+        val n = Notification.Builder(this, RefreshLoop.KEEP_CHANNEL)
+            .setContentTitle("作业雷达运行中")
+            .setContentText(text)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setOnlyAlertOnce(true) // 每秒刷新不响不震，只换文字
+            .setContentIntent(PendingIntent.getActivity(
+                this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .setOngoing(true)
+            .build()
+        startForeground(RefreshLoop.KEEP_ID, n)
+    }
+
+    /** 每秒刷新常驻通知：当前时间（精确到秒）+ 作业完成百分比（无作业显示 100） */
+    private fun startStatusTicker() {
+        val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
+        scope.launch {
+            while (isActive) {
+                try {
+                    val dao = AppContainer.database(applicationContext).dao()
+                    val total = dao.homeworkCount()
+                    val done = dao.homeworkDoneCount()
+                    val pct = if (total == 0) 100 else done * 100 / total
+                    val now = java.time.LocalTime.now().format(timeFmt)
+                    updateKeepNotification("$now · 作业完成 $pct%")
+                } catch (e: Exception) {
+                    android.util.Log.w("KeepAlive", "ticker error", e)
+                }
+                delay(1_000L)
+            }
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
