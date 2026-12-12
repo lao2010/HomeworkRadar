@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lao2010.homeworkradar.KeepAlive
 import com.lao2010.homeworkradar.data.AppContainer
 import com.lao2010.homeworkradar.data.ExtractionBatch
 import com.lao2010.homeworkradar.data.HomeworkItem
@@ -351,6 +352,35 @@ fun SettingsScreen(context: Context) {
             }) { Text("去系统设置授予「通知使用权」") }
         }
 
+        HorizontalDivider()
+
+        Text("后台保活", fontWeight = FontWeight.Medium)
+        val batteryOk = remember { KeepAlive.isIgnoringBattery(context) }
+        Text(
+            if (batteryOk) "✓ 已忽略电池优化" else "✗ 未忽略电池优化（熄屏后可能被系统冻结）",
+            color = if (batteryOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            fontSize = 13.sp
+        )
+        if (!batteryOk) {
+            Button(onClick = { KeepAlive.requestIgnoreBattery(context) }) {
+                Text("申请忽略电池优化")
+            }
+        }
+        Text(
+            "国产 ROM（小米/华为/OPPO/vivo 等）还需在系统管家类应用里放行，否则退后台几秒后进程被冻结（isFrozen=true），" +
+                "常驻通知停跳、群消息不再处理；前台服务只能免杀、挡不住冻结。" +
+                "vivo 尤其如此：i管家 → 应用管理 → 作业雷达 → 电池管理 → 允许后台高耗电，并打开「信任该应用」/保持后台运行。",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedButton(onClick = { KeepAlive.openAutoStartSettings(context) }) {
+            Text("去厂商后台/自启动设置")
+        }
+
+        HorizontalDivider()
+        OutlinedButton(onClick = {
+            Prefs.setOnboardingDone(context, false)
+            (context as? android.app.Activity)?.recreate()
+        }) { Text("重新运行首次设置向导") }
         HorizontalDivider()
         Text(
             "模型提供商请务必选择你信任的。本 App 默认接入智谱（open.bigmodel.cn），" +
