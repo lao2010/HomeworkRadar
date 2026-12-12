@@ -183,7 +183,8 @@ object Prefs {
     /** 接口地址，默认智谱 OpenAI 兼容接口 */
     fun baseUrl(context: Context) =
         sp(context).getString("base_url", GlmClient.DEFAULT_BASE_URL) ?: GlmClient.DEFAULT_BASE_URL
-    fun setBaseUrl(context: Context, v: String) = sp(context).edit().putString("base_url", v).apply()
+    fun setBaseUrl(context: Context, v: String) =
+        sp(context).edit().putString("base_url", v).apply()
 
     fun lastNotifyTime(context: Context) = sp(context).getLong("last_notify_time", 0L)
     fun setLastNotifyTime(context: Context, v: Long) = sp(context).edit().putLong("last_notify_time", v).apply()
