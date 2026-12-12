@@ -14,8 +14,8 @@ android {
         applicationId = "com.lao2010.homeworkradar"
         minSdk = 26
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.3.3"
+        versionCode = 19
+        versionName = "0.3.7"
     }
 
     buildTypes {
@@ -52,6 +52,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+    // LocalLifecycleOwner（首启向导返回前台时刷新权限状态）
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
 
     implementation("androidx.compose.ui:ui:$compose")
     implementation("androidx.compose.ui:ui-graphics:$compose")
