@@ -14,8 +14,8 @@ android {
         applicationId = "com.lao2010.homeworkradar"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "0.3.7"
+        versionCode = 25
+        versionName = "0.3.13"
     }
 
     buildTypes {
@@ -59,6 +59,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics:$compose")
     implementation("androidx.compose.foundation:foundation:$compose")
     implementation("androidx.compose.material3:material3:1.4.0")
+    // 底栏图标
+    implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.compose.runtime:runtime:$compose")
     implementation("androidx.compose.animation:animation:$compose")
 
@@ -67,6 +69,10 @@ dependencies {
     ksp("androidx.room:room-compiler:2.8.5")
 
     implementation("androidx.work:work-runtime-ktx:2.12.0")
+
+    // 液态玻璃底栏（设置页开关，默认关闭）
+    implementation("io.github.kyant0:backdrop:2.0.1")
+    implementation("io.github.kyant0:shapes:1.2.1")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")

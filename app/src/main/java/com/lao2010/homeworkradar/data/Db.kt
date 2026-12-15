@@ -131,7 +131,8 @@ interface HomeworkDao {
     @Query("SELECT COUNT(*) FROM homework_item")
     suspend fun homeworkCount(): Int
 
-    @Query("SELECT COUNT(*) FROM homework_item WHERE done = 1")
+    /** 已完成 = 用户勾选（confirmed）或 AI 判定已完成（done）——只看 done 会漏掉用户手动勾的条目 */
+    @Query("SELECT COUNT(*) FROM homework_item WHERE confirmed = 1 OR done = 1")
     suspend fun homeworkDoneCount(): Int
 }
 
@@ -171,6 +172,11 @@ object Prefs {
     fun apiKey(context: Context) = sp(context).getString("api_key", "") ?: ""
     fun setApiKey(context: Context, v: String) = sp(context).edit().putString("api_key", v).apply()
 
+    /** 液态玻璃底栏，默认关闭 */
+    fun liquidGlass(context: Context) = sp(context).getBoolean("liquid_glass", false)
+    fun setLiquidGlass(context: Context, v: Boolean) =
+        sp(context).edit().putBoolean("liquid_glass", v).apply()
+
     /** 首次运行设置向导是否已完成 */
     fun onboardingDone(context: Context) = sp(context).getBoolean("onboarding_done", false)
     fun setOnboardingDone(context: Context, v: Boolean) =
@@ -188,6 +194,22 @@ object Prefs {
 
     fun lastNotifyTime(context: Context) = sp(context).getLong("last_notify_time", 0L)
     fun setLastNotifyTime(context: Context, v: Long) = sp(context).edit().putLong("last_notify_time", v).apply()
+
+    /** 监听哪些聊天应用的通知（包名集合），默认 QQ/TIM；设置页可改 */
+    val defaultListenPackages = setOf("com.tencent.mobileqq", "com.tencent.tim")
+    fun listenPackages(context: Context): Set<String> =
+        sp(context).getStringSet("listen_packages", null)?.filter { it.isNotBlank() }?.toSet()
+            ?.ifEmpty { defaultListenPackages } ?: defaultListenPackages
+    fun setListenPackages(context: Context, pkgs: Set<String>) =
+        sp(context).edit().putStringSet("listen_packages", pkgs).apply()
+
+    /** 后台轮询间隔（秒，亮屏）：默认 3，设置页可调（建议别动） */
+    fun pollSeconds(context: Context) = sp(context).getInt("poll_seconds", 3).coerceIn(1, 60)
+    fun setPollSeconds(context: Context, v: Int) = sp(context).edit().putInt("poll_seconds", v.coerceIn(1, 60)).apply()
+
+    /** 常驻通知刷新间隔（秒，亮屏）：默认 1，设置页可调（建议别动） */
+    fun tickerSeconds(context: Context) = sp(context).getInt("ticker_seconds", 1).coerceIn(1, 60)
+    fun setTickerSeconds(context: Context, v: Int) = sp(context).edit().putInt("ticker_seconds", v.coerceIn(1, 60)).apply()
 
     /** 用户自定义处理规则（追加到提示词末尾，优先级最高） */
     fun customRules(context: Context) = sp(context).getString("custom_rules", "") ?: ""

@@ -5,21 +5,40 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Assignment
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
 import com.lao2010.homeworkradar.data.Prefs
 import com.lao2010.homeworkradar.ui.AppTheme
 import com.lao2010.homeworkradar.ui.DebugScreen
 import com.lao2010.homeworkradar.ui.HomeworkScreen
+import com.lao2010.homeworkradar.ui.LiquidBottomTab
+import com.lao2010.homeworkradar.ui.LiquidBottomTabs
+import com.lao2010.homeworkradar.ui.LocalGlassBar
 import com.lao2010.homeworkradar.ui.OnboardingScreen
 import com.lao2010.homeworkradar.ui.RecordsScreen
 import com.lao2010.homeworkradar.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
 
-    private enum class Tab(val label: String) { HOME("作业"), RECORDS("记录"), DEBUG("调试"), SETTINGS("设置") }
+    private enum class Tab(val label: String, val icon: ImageVector) {
+        HOME("作业", Icons.AutoMirrored.Outlined.Assignment),
+        RECORDS("记录", Icons.Outlined.History),
+        DEBUG("调试", Icons.Outlined.BugReport),
+        SETTINGS("设置", Icons.Outlined.Settings),
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +52,17 @@ class MainActivity : ComponentActivity() {
         }
         com.lao2010.homeworkradar.notify.RefreshLoop.start(this)
         setContent {
+            val act = this
+            var glass by remember { mutableStateOf(Prefs.liquidGlass(act)) }
+            @Composable
+            fun Page(tab: Int) {
+                when (tab) {
+                    0 -> HomeworkScreen(act)
+                    1 -> RecordsScreen(act)
+                    2 -> DebugScreen(act)
+                    else -> SettingsScreen(act) { glass = Prefs.liquidGlass(act) }
+                }
+            }
             AppTheme {
                 var tab by rememberSaveable { mutableStateOf(0) }
                 if (!Prefs.onboardingDone(this)) {
@@ -40,27 +70,70 @@ class MainActivity : ComponentActivity() {
                     return@AppTheme
                 }
                 val tabs = Tab.entries
-                Scaffold(
-                    bottomBar = {
-                        NavigationBar {
+                // 液态玻璃底栏：默认关闭；需运行时着色器（Android 13+），不支持时退回普通底栏
+                val glassOn = glass && com.kyant.backdrop.isRuntimeShaderSupported()
+                if (glassOn) {
+                    // 页面内容整体录进 barBackdrop，底栏的模糊/折射采样到真实页面。
+                    // 玻璃栏自身在记录范围之外（栏读这一层，不能同时写这一层）
+                    val surface = MaterialTheme.colorScheme.surface
+                    val barBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop {
+                        drawRect(surface)
+                        drawContent()
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .statusBarsPadding()   // 玻璃模式没有 Scaffold，状态栏留白自己补
+                                .layerBackdrop(barBackdrop)
+                        ) {
+                            // 页面内容铺到栏下面：滚动时从玻璃栏底下穿过，折射看得到
+                            CompositionLocalProvider(LocalGlassBar provides true) { Page(tab) }
+                        }
+                        LiquidBottomTabs(
+                            selectedTabIndex = { tab }, // 必须读 Compose 状态，组件靠 snapshotFlow 观察
+                            onTabSelected = { tab = it },
+                            backdrop = barBackdrop,
+                            tabsCount = tabs.size,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .windowInsetsPadding(WindowInsets.navigationBars) // 抬到系统导航条之上
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
                             tabs.forEachIndexed { i, t ->
-                                NavigationBarItem(
-                                    selected = tab == i,
-                                    onClick = { tab = i },
-                                    label = { Text(t.label) },
-                                    icon = {},
-                                )
+                                LiquidBottomTab(onClick = { tab = i }) {
+                                    Icon(
+                                        imageVector = t.icon,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Text(
+                                        t.label,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
                     }
-                ) { innerPadding ->
-                    Box(Modifier.padding(innerPadding)) {
-                        when (tab) {
-                            0 -> HomeworkScreen(this@MainActivity)
-                            1 -> RecordsScreen(this@MainActivity)
-                            2 -> DebugScreen(this@MainActivity)
-                            else -> SettingsScreen(this@MainActivity)
+                } else {
+                    Scaffold(
+                        bottomBar = {
+                            NavigationBar {
+                                tabs.forEachIndexed { i, t ->
+                                    NavigationBarItem(
+                                        selected = tab == i,
+                                        onClick = { tab = i },
+                                        label = { Text(t.label) },
+                                        icon = { Icon(t.icon, contentDescription = null) },
+                                    )
+                                }
+                            }
                         }
+                    ) { innerPadding ->
+                        Box(Modifier.padding(innerPadding)) { Page(tab) }
                     }
                 }
             }

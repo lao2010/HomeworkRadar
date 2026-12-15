@@ -4,8 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.service.notification.NotificationListenerService
@@ -34,9 +36,33 @@ import java.security.MessageDigest
  *   同一群正在整理时（organizing 防重入）本轮跳过。
  * 循环挂在通知监听服务和主 Activity 进程上，进程死掉后任一入口唤醒即恢复。
  */
+/** 屏幕亮灭状态：熄屏时后台全部降频（功耗优化），亮屏恢复即时节奏 */
+object ScreenState {
+
+    @Volatile var isOn: Boolean = true
+        private set
+
+    private var registered = false
+
+    fun start(context: Context) {
+        if (registered) return
+        registered = true
+        val appContext = context.applicationContext
+        val f = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        appContext.registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                isOn = i.action == Intent.ACTION_SCREEN_ON
+            }
+        }, f)
+    }
+}
+
 object RefreshLoop {
 
-    private const val CHECK_INTERVAL_MS = 3_000L
+    /** 亮屏间隔来自设置（默认 3 秒）；熄屏 ×5（消息到达仍走通知回调落库，轮询只做触发兜底） */
 
     /** 常驻前台通知的通道 / id（监听服务保活）。v2：MIN 档在状态栏不可见，升 LOW 并换 id */
     const val KEEP_CHANNEL = "keepalive_v2"
@@ -54,6 +80,7 @@ object RefreshLoop {
         if (started) return
         started = true
         val appContext = context.applicationContext
+        ScreenState.start(appContext)
         scope.launch {
             while (isActive) {
                 try {
@@ -61,7 +88,10 @@ object RefreshLoop {
                 } catch (e: Exception) {
                     android.util.Log.w("RefreshLoop", "tick error", e)
                 }
-                delay(CHECK_INTERVAL_MS)
+                delay(
+                    Prefs.pollSeconds(appContext) * 1_000L *
+                        if (ScreenState.isOn) 1L else 5L
+                )
             }
         }
     }
@@ -89,7 +119,7 @@ object RefreshLoop {
 class HomeworkNotificationListener : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val qqPackages = setOf("com.tencent.mobileqq", "com.tencent.tim")
+    /** 监听名单在设置页可调（Prefs.listenPackages），不再写死只认 QQ */
 
     override fun onCreate() {
         super.onCreate()
@@ -123,8 +153,12 @@ class HomeworkNotificationListener : NotificationListenerService() {
         updateKeepNotification("正在监听群消息，点按打开")
     }
 
-    /** 用指定文案重建并刷新常驻通知 */
+    @Volatile private var lastKeepText: String? = null
+
+    /** 用指定文案重建并刷新常驻通知；文案没变就不发（每次 notify 都会唤醒 SystemUI） */
     private fun updateKeepNotification(text: String) {
+        if (text == lastKeepText) return
+        lastKeepText = text
         val n = Notification.Builder(this, RefreshLoop.KEEP_CHANNEL)
             .setContentTitle("作业雷达运行中")
             .setContentText(text)
@@ -137,7 +171,11 @@ class HomeworkNotificationListener : NotificationListenerService() {
         startForeground(RefreshLoop.KEEP_ID, n)
     }
 
-    /** 每秒刷新常驻通知：当前时间（精确到秒）+ 作业完成百分比（无作业显示 100） */
+    /**
+     * 刷新常驻通知：亮屏每秒刷（时钟秒跳+完成度）；熄屏降为每 60 秒。
+     * 通知每秒更新会持续唤醒本进程和 SystemUI，是后台耗电的大头——
+     * 熄屏期间没人看表，只保留保活心跳和完成度即可。
+     */
     private fun startStatusTicker() {
         val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
         scope.launch {
@@ -147,12 +185,19 @@ class HomeworkNotificationListener : NotificationListenerService() {
                     val total = dao.homeworkCount()
                     val done = dao.homeworkDoneCount()
                     val pct = if (total == 0) 100 else done * 100 / total
-                    val now = java.time.LocalTime.now().format(timeFmt)
-                    updateKeepNotification("$now · 作业完成 $pct%")
+                    if (ScreenState.isOn) {
+                        val now = java.time.LocalTime.now().format(timeFmt)
+                        updateKeepNotification("$now · 作业完成 $pct%")
+                    } else {
+                        updateKeepNotification("作业完成 $pct% · 熄屏省电中")
+                    }
                 } catch (e: Exception) {
                     android.util.Log.w("KeepAlive", "ticker error", e)
                 }
-                delay(1_000L)
+                delay(
+                    Prefs.tickerSeconds(applicationContext) * 1_000L *
+                        if (ScreenState.isOn) 1L else 60L
+                )
             }
         }
     }
@@ -161,7 +206,7 @@ class HomeworkNotificationListener : NotificationListenerService() {
         // 任何通知到达都刷新健康时间戳（用于 UI 判断监听是否活着）
         Prefs.setLastNotifyTime(this, System.currentTimeMillis())
 
-        if (sbn.packageName !in qqPackages) return
+        if (sbn.packageName !in com.lao2010.homeworkradar.data.Prefs.listenPackages(this)) return
         val n: Notification = sbn.notification ?: return
         // 排除常驻通知
         if (n.flags and Notification.FLAG_ONGOING_EVENT != 0) return
