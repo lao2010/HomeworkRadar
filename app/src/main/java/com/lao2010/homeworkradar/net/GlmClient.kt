@@ -75,7 +75,7 @@ object GlmClient {
     /**
      * 强制思考、不接受 thinking.type=disabled 的系列。
      * 官方文档列的是 GLM-5.4 / GLM-5.3 / GLM-5.3-Flash / GLM-5.3-FlashX，按前缀匹配。
-     * 名单过期不要紧：漏网的会触发 1210，由 chat() 里的重发兑底。
+     * 名单过期不要紧：漏网的会触发 1210，由 chat() 里的重发兜底。
      */
     private fun alwaysThinks(model: String): Boolean {
         val m = model.lowercase()

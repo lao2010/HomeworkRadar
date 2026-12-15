@@ -24,6 +24,9 @@ jobs:
         with:
           gradle-version: '8.14'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Generate launcher icons
         run: |
           python3 -m pip install --quiet pillow

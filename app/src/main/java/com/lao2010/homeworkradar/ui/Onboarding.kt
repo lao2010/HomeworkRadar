@@ -65,7 +65,7 @@ fun OnboardingScreen(activity: Activity, onDone: () -> Unit) {
     val steps = listOf(
         Step(
             "通知使用权", listenerOn,
-            "作业雷达靠读取 QQ 群通知来发现作业。没有这个权限，什么都收不到。" +
+            "作业雷达靠读取聊天应用（默认 QQ/TIM，名单可在设置页调整）的通知来发现作业。没有这个权限，什么都收不到。" +
                 "请在系统列表里找到「作业雷达」并打开开关。",
             "去授权通知使用权",
             { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },

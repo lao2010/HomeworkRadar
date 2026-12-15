@@ -110,7 +110,10 @@ fun HomeworkScreen(context: Context) {
                 Text("暂无作业。\n先到「设置」页填 API Key，再到「调试」页注入消息测试。", lineHeight = 22.sp)
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = glassTailPadding() // 玻璃栏下留尾距，最后一项滚得出栏外
+            ) {
                 items(filtered, key = { it.id }) { hw -> HomeworkCard(context, hw) }
             }
         }
@@ -193,11 +196,14 @@ private fun HomeworkCard(context: Context, hw: HomeworkItem) {
 /* ---------- 设置页 ---------- */
 
 @Composable
-fun SettingsScreen(context: Context) {
+fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
     var apiKey by remember { mutableStateOf(Prefs.apiKey(context)) }
     var baseUrl by remember { mutableStateOf(Prefs.baseUrl(context)) }
     var model by remember { mutableStateOf(Prefs.model(context)) }
     var rules by remember { mutableStateOf(Prefs.customRules(context)) }
+    var listenPkgs by remember { mutableStateOf(Prefs.listenPackages(context).joinToString("\n")) }
+    var pollSec by remember { mutableStateOf(Prefs.pollSeconds(context).toString()) }
+    var tickerSec by remember { mutableStateOf(Prefs.tickerSeconds(context).toString()) }
     var savedTick by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testOk by remember { mutableStateOf(false) }
@@ -234,7 +240,7 @@ fun SettingsScreen(context: Context) {
         scope.launch {
             val t0 = System.currentTimeMillis()
             val r = GlmClient.chat(
-                key, m, "你是连接测试助手。", "请只回复：OK",
+                key, m, "", "connect test , reply \"1\".",
                 useJsonMode = false, baseUrl = url
             )
             val secs = String.format(Locale.US, "%.1f", (System.currentTimeMillis() - t0) / 1000.0)
@@ -254,7 +260,7 @@ fun SettingsScreen(context: Context) {
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).glassTail().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -301,6 +307,12 @@ fun SettingsScreen(context: Context) {
                 Prefs.setBaseUrl(context, baseUrl.trim().ifEmpty { GlmClient.DEFAULT_BASE_URL })
                 Prefs.setModel(context, model.trim().ifEmpty { GlmClient.DEFAULT_MODEL })
                 Prefs.setCustomRules(context, rules)
+                Prefs.setListenPackages(
+                    context,
+                    listenPkgs.lines().map { it.trim() }.filter { it.isNotBlank() }.toSet()
+                )
+                pollSec.toIntOrNull()?.let { Prefs.setPollSeconds(context, it) }
+                tickerSec.toIntOrNull()?.let { Prefs.setTickerSeconds(context, it) }
                 savedTick = true
             }) { Text("保存") }
             OutlinedButton(enabled = !testing, onClick = { runTest() }) {
@@ -335,6 +347,43 @@ fun SettingsScreen(context: Context) {
         )
         Text(
             "修改后点上方「保存」生效",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        HorizontalDivider()
+
+        Text("监听的应用", fontWeight = FontWeight.Medium)
+        Text(
+            "只读取下面这些应用（按包名，每行一个）发出的通知，其余一律忽略。默认 QQ/TIM，可加微信等任意聊天软件。",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedTextField(
+            value = listenPkgs, onValueChange = { listenPkgs = it; savedTick = false },
+            placeholder = { Text(
+                "com.tencent.mobileqq\ncom.tencent.tim\ncom.tencent.mm",
+                fontSize = 12.sp
+            ) },
+            modifier = Modifier.fillMaxWidth().height(110.dp),
+        )
+        Text("清空则恢复默认（QQ/TIM）。修改后点上方「保存」生效。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        HorizontalDivider()
+
+        Text("后台功耗", fontWeight = FontWeight.Medium)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = tickerSec, onValueChange = { tickerSec = it.filter { c -> c.isDigit() }.take(2) },
+                label = { Text("通知刷新（秒）") }, modifier = Modifier.weight(1f), singleLine = true,
+            )
+            OutlinedTextField(
+                value = pollSec, onValueChange = { pollSec = it.filter { c -> c.isDigit() }.take(2) },
+                label = { Text("轮询间隔（秒）") }, modifier = Modifier.weight(1f), singleLine = true,
+            )
+        }
+        Text(
+            "默认 1 秒 / 3 秒，已在大屏观感与续航间平衡，建议别动。调大更省电：" +
+                "通知刷新是耗电大头，熄屏时自动降为 60 倍间隔、轮询降 5 倍，这里只影响亮屏时的节奏。" +
+                "保存后重启一次 App 生效。",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
@@ -377,6 +426,27 @@ fun SettingsScreen(context: Context) {
         }
 
         HorizontalDivider()
+
+        Text("液态玻璃", fontWeight = FontWeight.Medium)
+        var glassOn by remember { mutableStateOf(Prefs.liquidGlass(context)) }
+        androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("液态玻璃底栏", Modifier.weight(1f), fontSize = 14.sp)
+            Switch(
+                checked = glassOn,
+                onCheckedChange = {
+                    glassOn = it
+                    Prefs.setLiquidGlass(context, it)
+                    onLiquidGlassChanged()
+                },
+            )
+        }
+        Text(
+            "底部导航换成玻璃栏，模糊与折射取自下方真实页面内容。默认关闭。" +
+                "需要 Android 13 及以上；不满足时自动使用普通底栏。",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        HorizontalDivider()
         OutlinedButton(onClick = {
             Prefs.setOnboardingDone(context, false)
             (context as? android.app.Activity)?.recreate()
@@ -403,7 +473,10 @@ fun DebugScreen(context: Context) {
     val scope = rememberCoroutineScope()
     val batches by dao.recentBatches().collectAsState(initial = emptyList())
 
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        Modifier.fillMaxSize().glassTail().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         Text("调试注入", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text("粘贴消息样本（每行一条，格式：发送者: 内容），跳过攒批立即抽取。", fontSize = 13.sp)
 
@@ -563,7 +636,10 @@ fun RecordsScreen(context: Context) {
                     key to msgs.sortedBy { it.postTime }
                 }
             }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = glassTailPadding()
+            ) {
                 items(byGroup, key = { it.first }) { pair ->
                     val (key, msgs) = pair
                     Card {
