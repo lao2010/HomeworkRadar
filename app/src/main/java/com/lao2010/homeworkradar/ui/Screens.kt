@@ -31,6 +31,7 @@ import com.lao2010.homeworkradar.data.HomeworkItem
 import com.lao2010.homeworkradar.data.Prefs
 import com.lao2010.homeworkradar.net.GlmClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.time.LocalDateTime
@@ -365,12 +366,24 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
     var testResult by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    val listenerOn = remember { isListenerEnabled(context) }
-    val lastNotify = remember {
-        Prefs.lastNotifyTime(context).takeIf { it > 0 }?.let {
-            SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(it))
-        } ?: "从未收到"
+    // 监听健康自检：每 5 秒刷新（授权状态 + 最近收包时间），
+    // 覆盖 vivo 重装后「注册未连接」半死态——授权显示已开但实际收不到任何通知
+    var listenerOn by remember { mutableStateOf(isListenerEnabled(context)) }
+    var lastNotifyAt by remember { mutableLongStateOf(Prefs.lastNotifyTime(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            listenerOn = isListenerEnabled(context)
+            lastNotifyAt = Prefs.lastNotifyTime(context)
+            delay(5_000)
+        }
     }
+    val lastNotify = lastNotifyAt.takeIf { it > 0 }?.let {
+        SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(it))
+    } ?: "从未收到"
+    // 判定标准：任何 App 的任何通知到达都会刷新 lastNotifyTime（onNotificationPosted 无差别打点）。
+    // 手机上完全静默 10 分钟以上基本不存在，超过即视为监听连接假死。
+    val listenerHealthy = listenerOn && lastNotifyAt > 0 &&
+        System.currentTimeMillis() - lastNotifyAt < 10 * 60 * 1000L
 
     fun openHelp() {
         context.startActivity(Intent(context, HelpActivity::class.java))
@@ -546,14 +559,32 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
 
         Text("通知监听状态", fontWeight = FontWeight.Medium)
         Text(
-            if (listenerOn) "✓ 已授权" else "✗ 未授权（收不到任何群消息）",
-            color = if (listenerOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            when {
+                !listenerOn -> "✗ 未授权（收不到任何群消息）"
+                listenerHealthy -> "✓ 已授权 · 监听连接正常"
+                else -> "⚠ 已授权但监听疑似假死（10 分钟没收到任何通知）"
+            },
+            color = when {
+                !listenerOn -> MaterialTheme.colorScheme.error
+                listenerHealthy -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.tertiary
+            }
         )
         Text("最近一次收到通知：$lastNotify", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (!listenerOn) {
             Button(onClick = {
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }) { Text("去系统设置授予「通知使用权」") }
+        }
+        if (listenerOn && !listenerHealthy) {
+            Text(
+                "这是部分 ROM（vivo 等）在卸载重装后的后遗症：权限显示已开，但监听服务实际没连接。" +
+                    "去「通知使用权」把作业雷达先关掉再重新打开即可恢复；若还提示假死，解锁亮屏打开一次本 App 再看。",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(onClick = {
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }) { Text("去修复（关闭后重新打开权限）") }
         }
 
         HorizontalDivider()
