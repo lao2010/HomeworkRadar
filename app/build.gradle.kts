@@ -21,6 +21,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // 个人分发：release 用 debug 签名（同一 keystore），保证 APK 可直接安装
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {
