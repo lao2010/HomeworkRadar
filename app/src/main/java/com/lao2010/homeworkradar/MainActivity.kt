@@ -54,16 +54,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             val act = this
             var glass by remember { mutableStateOf(Prefs.liquidGlass(act)) }
+            var uiTick by remember { mutableIntStateOf(0) }  // 配置（主题色等）变更自增，刷新 AppTheme
             @Composable
             fun Page(tab: Int) {
                 when (tab) {
                     0 -> HomeworkScreen(act)
                     1 -> RecordsScreen(act)
                     2 -> DebugScreen(act)
-                    else -> SettingsScreen(act) { glass = Prefs.liquidGlass(act) }
+                    else -> SettingsScreen(act) {
+                        glass = Prefs.liquidGlass(act)
+                        uiTick++
+                    }
                 }
             }
-            AppTheme {
+            AppTheme(prefsTick = uiTick) {
                 var tab by rememberSaveable { mutableStateOf(0) }
                 if (!Prefs.onboardingDone(this)) {
                     OnboardingScreen(this) { tab = 3 }  // 完成向导后落到设置页

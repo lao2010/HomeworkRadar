@@ -101,44 +101,7 @@ object HomeworkRefresher {
         return try {
             val items = ExtractParser.parse(raw)
             val dateStr = baseDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
-            val db = AppContainer.database(ctx)
-            db.withTransaction {
-                // prior：用户未删除的全部历史条目（手动重整时也发给过 AI）
-                val prior = dao.allHomeworkOf(groupKey)
-                val confirmedKeys = prior.filter { it.confirmed && it.messageDate == dateStr }
-                    .map { it.subject to it.task }.toSet()
-                dao.deleteHomeworkForDay(groupKey, dateStr) // 只清当天的 daily 条目
-
-                val priorByKey = prior.associateBy { it.subject to it.task }
-                dao.insertHomework(items.mapNotNull {
-                    val kind = it.kind
-                    val key = it.subject.ifBlank { groupName } to it.task
-                    val old = priorByKey[key]
-                    if (old != null && old.kind != "daily") {
-                        // 特殊条目（周末/假期/长期）跨天留存：保留原记录，仅同步 AI 新判定的完成状态
-                        if (old.done != it.done) dao.setDone(old.id, it.done)
-                        return@mapNotNull null
-                    }
-                    // 当天条目 / 历史条目的今天版本：删旧插新（确认状态沿用）
-                    if (old != null) dao.deleteHomework(old.id)
-                    HomeworkItem(
-                        groupKey = groupKey,
-                        subject = key.first,
-                        kind = kind,
-                        task = it.task,
-                        detail = it.detail,
-                        deadline = it.deadline,
-                        deadlineRaw = it.deadlineRaw,
-                        sourceGroup = it.sourceGroup ?: groupName,
-                        confidence = it.confidence.toFloat(),
-                        done = it.done,
-                        quote = it.quote,
-                        confirmed = old?.confirmed == true || key in confirmedKeys,
-                        messageDate = dateStr,
-                        createdAt = System.currentTimeMillis(),
-                    )
-                })
-            }
+            applyItems(ctx, groupKey, groupName, items, dateStr)
             Prefs.setExtractedUpTo(ctx, groupKey, latest)
             dao.finishBatch(batchId, "DONE", System.currentTimeMillis(), null, raw)
             dao.pruneBatches()
@@ -150,6 +113,93 @@ object HomeworkRefresher {
                 "JSON解析失败: ${e.message}", raw)
             dao.pruneBatches()
             Summary(groupKey, groupName, false, "解析失败（原文已存批次记录，可手动重试）")
+        }
+    }
+
+    /**
+     * 手动整理 · 第一步：拼出给外部 AI 的完整提示词（系统提示 + 该群今天全部消息 + 历史清单）。
+     * 返回 (系统提示, 用户消息)；该群今天无消息时返回 null。
+     */
+    suspend fun buildManualPrompt(context: Context, groupKey: String): Pair<String, String>? {
+        val ctx = context.applicationContext
+        val dao = AppContainer.database(ctx).dao()
+        val groupName = dao.groupNameOf(groupKey) ?: groupKey
+        val messages = dao.todayMessages(groupKey, startOfDayMillis())
+        if (messages.isEmpty()) return null
+        val baseDate = LocalDate.now()
+        val existingLines = dao.allHomeworkOf(groupKey).map {
+            buildString {
+                append("- ")
+                append(if (it.done) "✅已完成" else "未完成")
+                append(" · ").append(it.subject)
+                append(" · ").append(it.task)
+                it.deadline?.let { d -> append(" · 截止 ").append(d) }
+                it.detail?.let { d -> append(" · ").append(d) }
+            }
+        }
+        val system = Prompt.system(baseDate, Prefs.customRules(ctx))
+        val user = Prompt.user(groupName, joinedLines(messages), existingLines)
+        return system to user
+    }
+
+    /**
+     * 手动整理 · 第二步：把外部 AI 的输出解析并入库（与自动重整同一套入库逻辑）。
+     * 解析失败抛异常（调用方提示用户重试）；成功返回入库条数。
+     */
+    suspend fun applyManualResult(context: Context, groupKey: String, raw: String): Int {
+        val ctx = context.applicationContext
+        val dao = AppContainer.database(ctx).dao()
+        val groupName = dao.groupNameOf(groupKey) ?: groupKey
+        val items = ExtractParser.parse(raw)
+        val dateStr = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        applyItems(ctx, groupKey, groupName, items, dateStr)
+        Prefs.setExtractedUpTo(ctx, groupKey, dao.latestId(groupKey, startOfDayMillis()) ?: 0L)
+        return items.size
+    }
+
+    /** 解析后的条目替换式入库（自动重整 / 手动整理共用） */
+    private suspend fun applyItems(
+        context: Context, groupKey: String, groupName: String,
+        items: List<ExtractedItem>, dateStr: String,
+    ) {
+        val dao = AppContainer.database(context).dao()
+        val db = AppContainer.database(context)
+        db.withTransaction {
+            // prior：用户未删除的全部历史条目（手动重整时也发给过 AI）
+            val prior = dao.allHomeworkOf(groupKey)
+            val confirmedKeys = prior.filter { it.confirmed && it.messageDate == dateStr }
+                .map { it.subject to it.task }.toSet()
+            dao.deleteHomeworkForDay(groupKey, dateStr) // 只清当天的 daily 条目
+
+            val priorByKey = prior.associateBy { it.subject to it.task }
+            dao.insertHomework(items.mapNotNull {
+                val kind = it.kind
+                val key = it.subject.ifBlank { groupName } to it.task
+                val old = priorByKey[key]
+                if (old != null && old.kind != "daily") {
+                    // 特殊条目（周末/假期/长期）跨天留存：保留原记录，仅同步 AI 新判定的完成状态
+                    if (old.done != it.done) dao.setDone(old.id, it.done)
+                    return@mapNotNull null
+                }
+                // 当天条目 / 历史条目的今天版本：删旧插新（确认状态沿用）
+                if (old != null) dao.deleteHomework(old.id)
+                HomeworkItem(
+                    groupKey = groupKey,
+                    subject = key.first,
+                    kind = kind,
+                    task = it.task,
+                    detail = it.detail,
+                    deadline = it.deadline,
+                    deadlineRaw = it.deadlineRaw,
+                    sourceGroup = it.sourceGroup ?: groupName,
+                    confidence = it.confidence.toFloat(),
+                    done = it.done,
+                    quote = it.quote,
+                    confirmed = old?.confirmed == true || key in confirmedKeys,
+                    messageDate = dateStr,
+                    createdAt = System.currentTimeMillis(),
+                )
+            })
         }
     }
 

@@ -172,6 +172,10 @@ object Prefs {
     fun apiKey(context: Context) = sp(context).getString("api_key", "") ?: ""
     fun setApiKey(context: Context, v: String) = sp(context).edit().putString("api_key", v).apply()
 
+    /** 主题色（ARGB），-1 = 跟随系统默认 */
+    fun themeColor(context: Context) = sp(context).getInt("theme_color", -1)
+    fun setThemeColor(context: Context, v: Int) = sp(context).edit().putInt("theme_color", v).apply()
+
     /** 液态玻璃底栏，默认关闭 */
     fun liquidGlass(context: Context) = sp(context).getBoolean("liquid_glass", false)
     fun setLiquidGlass(context: Context, v: Boolean) =

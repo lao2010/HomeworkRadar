@@ -18,9 +18,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.shapes.Capsule
 import com.lao2010.homeworkradar.KeepAlive
 import com.lao2010.homeworkradar.data.AppContainer
 import com.lao2010.homeworkradar.data.ExtractionBatch
@@ -53,6 +56,7 @@ fun HomeworkScreen(context: Context) {
     val dao = AppContainer.database(context).dao()
     val items by dao.allHomework().collectAsState(initial = emptyList())
     var onlyPending by remember { mutableStateOf(false) }
+    var showManual by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -61,9 +65,11 @@ fun HomeworkScreen(context: Context) {
             FilterChip(
                 selected = onlyPending,
                 onClick = { onlyPending = !onlyPending },
-                label = { Text("只看待确认") },
+                label = { Text("只看未完成") },
             )
             Spacer(Modifier.weight(1f))
+            OutlinedButton(onClick = { showManual = true }) { Text("手动整理") }
+            Spacer(Modifier.width(8.dp))
             Button(onClick = {
                 androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
                     "refresh_all_manual",
@@ -79,32 +85,27 @@ fun HomeworkScreen(context: Context) {
             }) { Text("重新整理") }
         }
         Spacer(Modifier.height(12.dp))
-        // 科目筛选：全部 + 各科目（去重）
+        // 科目筛选：全部 + 各科目（去重）；玻璃模式下用玻璃风格标签
         val subjects = remember(items) { items.map { it.subject }.distinct() }
         var subjectFilter by remember { mutableStateOf<String?>(null) }
         if (subjects.size > 1) {
+            val glassMode = LocalGlassBar.current
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FilterChip(
-                    selected = subjectFilter == null,
-                    onClick = { subjectFilter = null },
-                    label = { Text("全部") },
-                )
+                SubjectChip("全部", subjectFilter == null, glassMode) { subjectFilter = null }
                 subjects.forEach { s ->
-                    FilterChip(
-                        selected = subjectFilter == s,
-                        onClick = { subjectFilter = if (subjectFilter == s) null else s },
-                        label = { Text(s) },
-                    )
+                    SubjectChip(s, subjectFilter == s, glassMode) {
+                        subjectFilter = if (subjectFilter == s) null else s
+                    }
                 }
             }
             Spacer(Modifier.height(10.dp))
         }
         val filtered = items
             .filter { subjectFilter == null || it.subject == subjectFilter }
-            .let { if (onlyPending) it.filter { hw -> !hw.confirmed && hw.confidence < 0.7f } else it }
+            .let { if (onlyPending) it.filter { hw -> !hw.confirmed && !hw.done } else it }
         if (filtered.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("暂无作业。\n先到「设置」页填 API Key，再到「调试」页注入消息测试。", lineHeight = 22.sp)
@@ -118,6 +119,160 @@ fun HomeworkScreen(context: Context) {
             }
         }
     }
+    if (showManual) {
+        ManualOrganizeDialog(context) { showManual = false }
+    }
+}
+
+/** 学科筛选标签：普通模式用 M3 FilterChip；玻璃模式（开了液态玻璃底栏）换成半透明胶囊玻璃样式 */
+@Composable
+private fun SubjectChip(label: String, selected: Boolean, glass: Boolean, onClick: () -> Unit) {
+    if (!glass) {
+        FilterChip(selected = selected, onClick = onClick, label = { Text(label) })
+        return
+    }
+    Surface(
+        shape = Capsule(),
+        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+        ),
+        onClick = onClick
+    ) {
+        Text(
+            label,
+            Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+        )
+    }
+}
+
+/**
+ * 手动整理：不用内置 API Key，把给 AI 的提示词复制出去，自己找任意 AI 跑完，
+ * 把输出贴回来解析入库。解析失败保留原文，可改后重试。
+ */
+@Composable
+private fun ManualOrganizeDialog(context: Context, onDismiss: () -> Unit) {
+    val dao = AppContainer.database(context).dao()
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+
+    // 今天有消息的群（key -> 显示名）
+    var groups by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            groups = dao.todayGroups(com.lao2010.homeworkradar.work.HomeworkRefresher.startOfDayMillis())
+                .mapNotNull { key -> dao.groupNameOf(key)?.let { key to it } }
+        }
+    }
+    var selected by remember(groups) { mutableStateOf(groups.firstOrNull()) }
+    var promptPair by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var promptError by remember { mutableStateOf<String?>(null) }
+    var output by remember { mutableStateOf("") }
+    var parsing by remember { mutableStateOf(false) }
+    var parseError by remember { mutableStateOf<String?>(null) }
+    var doneMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("手动整理") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (groups.isEmpty()) {
+                    Text("今天还没有收到任何群消息，无从整理。")
+                } else {
+                    // 第一步：选群
+                    Text("① 选择群", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        groups.forEach { g ->
+                            FilterChip(
+                                selected = selected?.first == g.first,
+                                onClick = { selected = g; promptPair = null; parseError = null },
+                                label = { Text(g.second, fontSize = 13.sp) }
+                            )
+                        }
+                    }
+                    // 第二步：复制提示词
+                    Text(
+                        "② 复制提示词 → 发给你自己信得过的 AI（任意聊天窗口都行），它回复后把结果原样复制回来",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            enabled = selected != null && !parsing,
+                            onClick = {
+                                val g = selected?.first ?: return@Button
+                                promptError = null
+                                scope.launch(Dispatchers.IO) {
+                                    val p = com.lao2010.homeworkradar.work.HomeworkRefresher
+                                        .buildManualPrompt(context, g)
+                                    promptPair = p
+                                    if (p == null) promptError = "该群今天没有消息"
+                                    else clipboard.setText(AnnotatedString(p.first + "\n\n" + p.second))
+                                }
+                            }
+                        ) { Text(if (promptPair == null) "复制提示词" else "已复制 ✓ 重新复制") }
+                        promptPair?.let {
+                            OutlinedButton(onClick = {
+                                clipboard.setText(AnnotatedString(it.first + "\n\n" + it.second))
+                            }) { Text("再次复制") }
+                        }
+                    }
+                    promptError?.let {
+                        Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                    // 第三步：回贴输出
+                    Text("③ 粘贴 AI 的回复", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    OutlinedTextField(
+                        value = output,
+                        onValueChange = { output = it; parseError = null; doneMsg = null },
+                        placeholder = { Text("把 AI 输出的 JSON 原样粘贴到这里", fontSize = 12.sp) },
+                        modifier = Modifier.fillMaxWidth().height(160.dp),
+                    )
+                    parseError?.let {
+                        Text(
+                            "解析失败：$it\n请检查是否粘贴完整（要包含 JSON 的 [ ] 或 {\"items\": [...]}），改好后直接再点一次。",
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.error, lineHeight = 16.sp
+                        )
+                    }
+                    doneMsg?.let {
+                        Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Button(
+                        enabled = selected != null && output.isNotBlank() && !parsing,
+                        onClick = {
+                            val g = selected?.first ?: return@Button
+                            parsing = true
+                            parseError = null
+                            scope.launch(Dispatchers.IO) {
+                                try {
+                                    val n = com.lao2010.homeworkradar.work.HomeworkRefresher
+                                        .applyManualResult(context, g, output)
+                                    doneMsg = "已入库 $n 条作业 ✓"
+                                    kotlinx.coroutines.delay(900)
+                                    kotlinx.coroutines.withContext(Dispatchers.Main) { onDismiss() }
+                                } catch (e: Exception) {
+                                    parseError = e.message ?: "输出里没找到合法的 JSON"
+                                    parsing = false
+                                }
+                            }
+                        }
+                    ) { Text(if (parsing) "解析中…" else "解析并保存") }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } }
+    )
 }
 
 @Composable
@@ -424,6 +579,40 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
         OutlinedButton(onClick = { KeepAlive.openAutoStartSettings(context) }) {
             Text("去厂商后台/自启动设置")
         }
+
+        HorizontalDivider()
+
+        Text("主题色", fontWeight = FontWeight.Medium)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // 「默认」恢复系统配色
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = androidx.compose.foundation.BorderStroke(
+                    2.dp,
+                    if (Prefs.themeColor(context) == -1) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                ),
+                onClick = { Prefs.setThemeColor(context, -1); onLiquidGlassChanged() }
+            ) { Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { Text("默", fontSize = 12.sp) } }
+            com.lao2010.homeworkradar.ui.ThemeColorChoices.forEach { (argb, name) ->
+                val selected = Prefs.themeColor(context) == argb.toInt()
+                Surface(
+                    shape = CircleShape,
+                    color = Color(argb),
+                    border = androidx.compose.foundation.BorderStroke(
+                        2.dp,
+                        if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                    ),
+                    onClick = { Prefs.setThemeColor(context, argb.toInt()); onLiquidGlassChanged() }
+                ) { Box(Modifier.size(36.dp)) }
+            }
+        }
+        Text(
+            "选中的颜色会应用到全 App（按钮/勾选框/强调元素）。改完立即生效。",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         HorizontalDivider()
 
