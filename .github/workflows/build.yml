@@ -2,8 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [ main ]
-    tags: [ 'v*' ]
+    tags: [ 'v*' ]   # 只在打 tag 时构建发版；main 推送不跑，避免同 commit 双跑
   workflow_dispatch:
 
 permissions:
