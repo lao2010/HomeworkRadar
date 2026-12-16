@@ -24,8 +24,8 @@ jobs:
         with:
           gradle-version: '8.14'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # Android SDK 直接用 runner 镜像预装版（含已接受的许可证）；
+      # setup-android@v3 在 ubuntu-26.04 上因新 sdkmanager 许可证交互问题必挂，故不再使用
 
       - name: Generate launcher icons
         run: |
