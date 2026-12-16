@@ -6,6 +6,9 @@ on:
     tags: [ 'v*' ]
   workflow_dispatch:
 
+permissions:
+  contents: write   # softprops/action-gh-release 建 Release 需要，否则 GITHUB_TOKEN 默认只读
+
 jobs:
   build:
     runs-on: ubuntu-latest
