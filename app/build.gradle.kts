@@ -18,11 +18,20 @@ android {
         versionName = "0.3.14"
     }
 
+    signingConfigs {
+        create("release") {
+            // 仓库内专用 keystore：本地/CI 签名一致，覆盖安装永不冲突。
+            // 仅用于 GitHub 直装分发；未来上商店需换私密 keystore。
+            storeFile = rootProject.file("signing/release.keystore")
+            storePassword = "homeworkradar2026"
+            keyAlias = "homeworkradar"
+            keyPassword = "homeworkradar2026"
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            // 个人分发：release 用 debug 签名（同一 keystore），保证 APK 可直接安装
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
