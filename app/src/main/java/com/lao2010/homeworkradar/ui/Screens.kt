@@ -17,7 +17,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -70,53 +72,54 @@ fun HomeworkScreen(context: Context) {
             )
             Spacer(Modifier.weight(1f))
             OutlinedButton(onClick = { showManual = true }) { Text("手动整理") }
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = {
-                androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
-                    "refresh_all_manual",
-                    androidx.work.ExistingWorkPolicy.REPLACE,
-                    androidx.work.OneTimeWorkRequestBuilder<com.lao2010.homeworkradar.work.ExtractWorker>()
-                        .setInputData(
-                            androidx.work.workDataOf(
-                                com.lao2010.homeworkradar.work.ExtractWorker.KEY_MANUAL to true
-                            )
-                        )
-                        .build()
-                )
-            }) { Text("重新整理") }
         }
-        Spacer(Modifier.height(12.dp))
-        // 科目筛选：全部 + 各科目（去重）；玻璃模式下用玻璃风格标签
+
+        // 科目筛选：全部 + 各科目（去重）；玻璃模式下用玻璃风格标签。
+        // 筛选行悬浮在列表上方：顶部时列表内容从其下方开始（不重叠），
+        // 下滑时卡片从筛选行底下穿过（重叠、折射有内容可采样）
         val subjects = remember(items) { items.map { it.subject }.distinct() }
         var subjectFilter by remember { mutableStateOf<String?>(null) }
-        if (subjects.size > 1) {
-            val glassMode = LocalGlassBar.current
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SubjectChip("全部", subjectFilter == null, glassMode) { subjectFilter = null }
-                subjects.forEach { s ->
-                    SubjectChip(s, subjectFilter == s, glassMode) {
-                        subjectFilter = if (subjectFilter == s) null else s
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-        }
+        val glassMode = LocalGlassBar.current
+        val showChips = subjects.size > 1
+        var chipsHeightPx by remember { mutableIntStateOf(0) }
+
         val filtered = items
             .filter { subjectFilter == null || it.subject == subjectFilter }
             .let { if (onlyPending) it.filter { hw -> !hw.confirmed && !hw.done } else it }
-        if (filtered.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("暂无作业。\n先到「设置」页填 API Key，再到「调试」页注入消息测试。", lineHeight = 22.sp)
+
+        Box(Modifier.weight(1f)) {
+            if (filtered.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("暂无作业。\n先到「设置」页填 API Key，再到「调试」页注入消息测试。", lineHeight = 22.sp)
+                }
+            } else {
+                val density = LocalDensity.current
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(
+                        top = with(density) { chipsHeightPx.toDp() },
+                        bottom = glassTailPadding().calculateBottomPadding()
+                    ) // 顶部先垫筛选行高度：滑到顶时首张卡片不会压到标签
+                ) {
+                    items(filtered, key = { it.id }) { hw -> HomeworkCard(context, hw) }
+                }
             }
-        } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = glassTailPadding() // 玻璃栏下留尾距，最后一项滚得出栏外
-            ) {
-                items(filtered, key = { it.id }) { hw -> HomeworkCard(context, hw) }
+            if (showChips) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .onSizeChanged { chipsHeightPx = it.height },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SubjectChip("全部", subjectFilter == null, glassMode) { subjectFilter = null }
+                    subjects.forEach { s ->
+                        SubjectChip(s, subjectFilter == s, glassMode) {
+                            subjectFilter = if (subjectFilter == s) null else s
+                        }
+                    }
+                }
             }
         }
     }
@@ -427,10 +430,27 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).glassTail().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    /** 保存所有输入项（悬浮按钮调用） */
+    fun saveAll() {
+        Prefs.setApiKey(context, apiKey.trim())
+        Prefs.setBaseUrl(context, baseUrl.trim().ifEmpty { GlmClient.DEFAULT_BASE_URL })
+        Prefs.setModel(context, model.trim().ifEmpty { GlmClient.DEFAULT_MODEL })
+        Prefs.setCustomRules(context, rules)
+        Prefs.setListenPackages(
+            context,
+            listenPkgs.lines().map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        )
+        pollSec.toIntOrNull()?.let { Prefs.setPollSeconds(context, it) }
+        tickerSec.toIntOrNull()?.let { Prefs.setTickerSeconds(context, it) }
+        savedTick = true
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).glassTail()
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("设置", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
@@ -470,19 +490,6 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             modifier = Modifier.fillMaxWidth(), singleLine = true,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = {
-                Prefs.setApiKey(context, apiKey.trim())
-                Prefs.setBaseUrl(context, baseUrl.trim().ifEmpty { GlmClient.DEFAULT_BASE_URL })
-                Prefs.setModel(context, model.trim().ifEmpty { GlmClient.DEFAULT_MODEL })
-                Prefs.setCustomRules(context, rules)
-                Prefs.setListenPackages(
-                    context,
-                    listenPkgs.lines().map { it.trim() }.filter { it.isNotBlank() }.toSet()
-                )
-                pollSec.toIntOrNull()?.let { Prefs.setPollSeconds(context, it) }
-                tickerSec.toIntOrNull()?.let { Prefs.setTickerSeconds(context, it) }
-                savedTick = true
-            }) { Text("保存") }
             OutlinedButton(enabled = !testing, onClick = { runTest() }) {
                 Text(if (testing) "测试中…" else "测试连接")
             }
@@ -665,6 +672,41 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
                 "需要 Android 13 及以上；不满足时自动使用普通底栏。",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (glassOn) {
+            // 模糊度/不透明度：拖动即改、即时生效并落盘（底部玻璃栏就在页面上，直接看效果）
+            var blurVal by remember { mutableStateOf(Prefs.glassBlurDp(context)) }
+            var alphaVal by remember { mutableStateOf(Prefs.glassContainerAlpha(context)) }
+            Text(
+                "模糊度 ${"%.1f".format(blurVal)} dp（0 = 不模糊）",
+                fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)
+            )
+            Slider(
+                value = blurVal,
+                onValueChange = {
+                    blurVal = it
+                    Prefs.setGlassBlurDp(context, it)
+                    onLiquidGlassChanged()
+                },
+                valueRange = 0f..12f,
+            )
+            Text(
+                "不透明度 ${(alphaVal * 100).toInt()}%（0% = 全透）",
+                fontSize = 13.sp
+            )
+            Slider(
+                value = alphaVal,
+                onValueChange = {
+                    alphaVal = it
+                    Prefs.setGlassContainerAlpha(context, it)
+                    onLiquidGlassChanged()
+                },
+                valueRange = 0f..0.30f,
+            )
+            Text(
+                "拖动立即生效，无需保存。模糊度太大或太透都会影响可读性，建议边看底栏边调。",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
         HorizontalDivider()
         OutlinedButton(onClick = {
@@ -679,6 +721,25 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 19.sp
         )
+        }
+
+        // 悬浮保存按钮：常驻右下角，滚动到哪都能保存
+        Surface(
+            shadowElevation = 8.dp,
+            shape = Capsule(),
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = 24.dp),
+            onClick = { saveAll() }
+        ) {
+            Text(
+                if (savedTick) "已保存 ✓" else "保存",
+                Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
+                color = MaterialTheme.colorScheme.onPrimary,
+                fontWeight = FontWeight.SemiBold, fontSize = 15.sp
+            )
+        }
     }
 }
 

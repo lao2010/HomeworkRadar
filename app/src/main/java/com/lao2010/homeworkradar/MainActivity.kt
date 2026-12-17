@@ -99,6 +99,9 @@ class MainActivity : ComponentActivity() {
                             onTabSelected = { tab = it },
                             backdrop = barBackdrop,
                             tabsCount = tabs.size,
+                            // 模糊度/不透明度从设置页读取；uiTick++ 会触发重组读到新值
+                            containerAlpha = Prefs.glassContainerAlpha(act),
+                            blurDp = Prefs.glassBlurDp(act),
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .windowInsetsPadding(WindowInsets.navigationBars) // 抬到系统导航条之上

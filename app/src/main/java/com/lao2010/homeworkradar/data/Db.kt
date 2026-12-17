@@ -225,4 +225,12 @@ object Prefs {
 
     fun setExtractedUpTo(context: Context, groupKey: String, v: Long) =
         sp(context).edit().putLong("cursor_$groupKey", v).apply()
+
+    /** 液态玻璃：模糊半径（dp），默认 1.2，设置页滑杆可调（0=不模糊） */
+    fun glassBlurDp(context: Context) = sp(context).getFloat("glass_blur_dp", 1.2f).coerceIn(0f, 12f)
+    fun setGlassBlurDp(context: Context, v: Float) = sp(context).edit().putFloat("glass_blur_dp", v).apply()
+
+    /** 液态玻璃：容器不透明度（0~0.30），默认 0.05，设置页滑杆可调 */
+    fun glassContainerAlpha(context: Context) = sp(context).getFloat("glass_alpha", 0.05f).coerceIn(0f, 0.30f)
+    fun setGlassContainerAlpha(context: Context, v: Float) = sp(context).edit().putFloat("glass_alpha", v).apply()
 }

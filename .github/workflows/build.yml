@@ -52,4 +52,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: app/build/outputs/apk/release/*.apk
-          generate_release_notes: true   # 自动按 commit 生成更新日志，发行页会展示
+          body_path: release_notes.md          # 人工撰写的更新日志正文
+          append_body: true                    # 追加自动生成的 commit 明细
+          generate_release_notes: true         # 自动按 commit 生成更新日志，发行页会展示
