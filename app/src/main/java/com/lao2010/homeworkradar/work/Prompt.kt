@@ -65,6 +65,30 @@ object Prompt {
             existing.forEach { appendLine(it) }
         }
     }
+
+    /** 系统提示 · 多群合并版：所有群一次整理，每条必须标注来源群名 */
+    fun systemAll(date: LocalDate, customRules: String? = null): String =
+        system(date, customRules)
+            .replace(
+                "下面是一个QQ群今天的全部消息。",
+                "下面是【多个QQ群】今天的全部消息，每行消息以【群名】开头。"
+            )
+            .replace(
+                "请输出该群今天作业任务的【完整最终清单】",
+                "请一次性输出这些群今天作业任务的【完整最终清单】"
+            ) + "\n11. 输出的每一条作业必须正确填写 source_group（来源群名），取值必须与该消息行开头的【群名】完全一致；不同群的任务不得合并为一条"
+
+    /** 用户消息 · 多群合并版：所有群的消息按时间混排，每行自带【群名】前缀 */
+    fun userAll(lines: List<String>, existing: List<String> = emptyList()): String = buildString {
+        appendLine("以下是【多个群】今天按时间顺序排列的全部消息，每行以【群名】开头（同一发送者紧邻的行可能是长消息分段，可拼接理解）：")
+        appendLine()
+        lines.forEach { appendLine(it) }
+        if (existing.isNotEmpty()) {
+            appendLine()
+            appendLine("【当前作业清单（历史留存，用户未删除）】：")
+            existing.forEach { appendLine(it) }
+        }
+    }
 }
 
 @Serializable

@@ -211,6 +211,147 @@ object HomeworkRefresher {
         }
     }
 
+    /**
+     * 全群合并整理：把今天所有（有新消息的）群的消息合并进【一次】AI 调用，
+     * 输出一份完整清单后按 source_group 路由回各群入库。自动轮询与手动整理共用。
+     */
+    suspend fun refreshAllCombined(context: Context, isManual: Boolean): List<Summary> {
+        val ctx = context.applicationContext
+        val dao = AppContainer.database(ctx).dao()
+        val start = startOfDayMillis()
+
+        // 参与本次整理的群：自动=有新消息的群；手动=今天有消息的全部群
+        val targets = dao.todayGroups(start).filter { key ->
+            val latest = dao.latestId(key, start) ?: 0L
+            isManual || latest > Prefs.extractedUpTo(ctx, key)
+        }
+        val withMessages = targets.filter { dao.todayMessages(it, start).isNotEmpty() }
+        if (withMessages.isEmpty()) return listOf(Summary("*", "全部群", true, "没有需要整理的消息"))
+
+        val apiKey = Prefs.apiKey(ctx)
+        if (apiKey.isBlank()) {
+            return withMessages.map { Summary(it, dao.groupNameOf(it) ?: it, false, "未配置 API Key（设置页填写后重试）") }
+        }
+
+        val batchId = dao.insertBatch(
+            ExtractionBatch(
+                groupKey = "*", groupName = "全部群(${withMessages.size})",
+                status = "RUNNING", messageCount = 0, createdAt = System.currentTimeMillis(),
+            )
+        )
+
+        val baseDate = LocalDate.now()
+        val systemPrompt = Prompt.systemAll(baseDate, Prefs.customRules(ctx))
+        val userPrompt = buildManualPromptBody(ctx, withMessages, existingAll = isManual)
+
+        var call = GlmClient.chat(apiKey, Prefs.model(ctx), systemPrompt, userPrompt,
+            baseUrl = Prefs.baseUrl(ctx))
+        if (!call.ok) {
+            call = GlmClient.chat(apiKey, Prefs.model(ctx), systemPrompt, userPrompt,
+                thinkingEnabled = true, useJsonMode = false, baseUrl = Prefs.baseUrl(ctx))
+        }
+        if (!call.ok) {
+            val err = call.error ?: "unknown"
+            Log.e(TAG, "批次#$batchId 合并整理调用失败: $err")
+            dao.finishBatch(batchId, "FAILED", System.currentTimeMillis(), err, null)
+            return withMessages.map { Summary(it, dao.groupNameOf(it) ?: it, false, "API 调用失败: $err") }
+        }
+
+        val raw = call.content ?: ""
+        return try {
+            val items = ExtractParser.parse(raw)
+            val routed = routeItems(ctx, items)
+            var total = 0
+            val perGroup = mutableListOf<Summary>()
+            for ((key, list) in routed) {
+                val name = dao.groupNameOf(key) ?: key
+                applyItems(ctx, key, name, list, baseDate.format(DateTimeFormatter.ISO_LOCAL_DATE))
+                Prefs.setExtractedUpTo(ctx, key, dao.latestId(key, start) ?: 0L)
+                total += list.size
+                perGroup.add(Summary(key, name, true, "清单 ${list.size} 条"))
+            }
+            dao.finishBatch(batchId, "DONE", System.currentTimeMillis(), null, raw)
+            dao.pruneBatches()
+            Log.i(TAG, "批次#$batchId 合并整理完成，共 ${items.size} 条作业，覆盖 ${routed.size} 个群")
+            listOf(Summary("*", "全部群", true, "一次调用完成：$total 条作业，来自 ${withMessages.size} 个群"))
+        } catch (e: Exception) {
+            Log.e(TAG, "批次#$batchId 合并整理 JSON 解析失败", e)
+            dao.finishBatch(batchId, "FAILED", System.currentTimeMillis(),
+                "JSON解析失败: ${e.message}", raw)
+            dao.pruneBatches()
+            withMessages.map { Summary(it, dao.groupNameOf(it) ?: it, false, "解析失败（原文已存批次记录，可手动重试）") }
+        }
+    }
+
+    /**
+     * 合并整理的 user 提示词正文（手动整理弹窗也用它生成复制文本）。
+     * existingAll=true 时把所有参与群的历史清单一并附上。
+     */
+    suspend fun buildManualPromptBody(context: Context, groupKeys: List<String>, existingAll: Boolean): String {
+        val ctx = context.applicationContext
+        val dao = AppContainer.database(ctx).dao()
+        val lines = mutableListOf<String>()
+        val existing = mutableListOf<String>()
+        for (key in groupKeys) {
+            val msgs = dao.todayMessages(key, startOfDayMillis())
+            lines += joinedLines(msgs)
+            if (existingAll) dao.allHomeworkOf(key).forEach {
+                existing.add(buildString {
+                    append("- ")
+                    append(if (it.done) "✅已完成" else "未完成")
+                    append(" · ").append(it.subject)
+                    append(" · ").append(it.task)
+                    it.deadline?.let { d -> append(" · 截止 ").append(d) }
+                    it.detail?.let { d -> append(" · ").append(d) }
+                })
+            }
+        }
+        return Prompt.userAll(lines, existing)
+    }
+
+    /** 手动整理 · 生成合并提示词（今天所有有消息的群一次整理） */
+    suspend fun buildManualPromptAll(context: Context): Pair<String, String>? {
+        val ctx = context.applicationContext
+        val dao = AppContainer.database(ctx).dao()
+        val groups = dao.todayGroups(startOfDayMillis()).filter { dao.todayMessages(it, startOfDayMillis()).isNotEmpty() }
+        if (groups.isEmpty()) return null
+        return Prompt.systemAll(LocalDate.now(), Prefs.customRules(ctx)) to
+            buildManualPromptBody(ctx, groups, existingAll = true)
+    }
+
+    /** 手动整理 · 解析外部 AI 输出（全群合并），按 source_group 路由入库 */
+    suspend fun applyManualResultAll(context: Context, raw: String): Int {
+        val ctx = context.applicationContext
+        val items = ExtractParser.parse(raw)
+        val routed = routeItems(ctx, items)
+        val dao = AppContainer.database(ctx).dao()
+        val dateStr = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
+        for ((key, list) in routed) {
+            val name = dao.groupNameOf(key) ?: key
+            applyItems(ctx, key, name, list, dateStr)
+            Prefs.setExtractedUpTo(ctx, key, dao.latestId(key, startOfDayMillis()) ?: 0L)
+        }
+        return items.size
+    }
+
+    /** 把模型输出按 source_group 路由回各群 key；认不出时落到唯一群/第一个群兜底 */
+    private suspend fun routeItems(context: Context, items: List<ExtractedItem>): Map<String, List<ExtractedItem>> {
+        val dao = AppContainer.database(context.applicationContext).dao()
+        val keyByName = mutableMapOf<String, String>()
+        dao.allGroups().forEach { key ->
+            keyByName[normalizeName(dao.groupNameOf(key) ?: key)] = key
+        }
+        val keys = keyByName.values.toSet()
+        return items.groupBy { item ->
+            val sg = normalizeName(item.sourceGroup.orEmpty())
+            keyByName[sg]
+                ?: keys.firstOrNull { val n = normalizeName(dao.groupNameOf(it) ?: it); n == sg || n.contains(sg) || sg.contains(n) }
+                ?: keys.first() // 兜底：全部丢给第一个群，宁可错放不丢数据
+        }
+    }
+
+    private fun normalizeName(n: String) = n.replace(Regex("\\s+"), "").trim()
+
     /** 长消息分段拼接：同一发送者、间隔 <10 秒的紧邻消息视为 QQ 分段，直接拼接。 */
     private fun joinedLines(messages: List<RawMessage>): List<String> {
         val lines = mutableListOf<String>()

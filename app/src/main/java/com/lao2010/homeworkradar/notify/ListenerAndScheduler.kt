@@ -33,7 +33,7 @@ import java.security.MessageDigest
  * - 变量高 → 触发整理；开始整理时以本次消息快照的最大 id 作为新的已整理标记（变量置低）
  * - 整理期间新到的消息不包含在快照里，整理完成后它们的时间仍高于标记 → 变量再次置高，下轮继续
  * - 变量低（无新内容）→ 不整理。无时间节流，靠变量本身防止重复触发；
- *   同一群正在整理时（organizing 防重入）本轮跳过。
+ *   有新消息 → 所有群合并进一次 AI 调用整理；organizing 防重入。
  * 循环挂在通知监听服务和主 Activity 进程上，进程死掉后任一入口唤醒即恢复。
  */
 /** 屏幕亮灭状态：熄屏时后台全部降频（功耗优化），亮屏恢复即时节奏 */
@@ -70,9 +70,8 @@ object RefreshLoop {
 
     @Volatile private var started = false
 
-    /** 正在整理的群（防止对同群并发触发两次整理） */
-    private val organizing: MutableSet<String> =
-        java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** 是否正在合并整理（原子开关，防止并发触发两次整理） */
+    private val organizing = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -99,14 +98,15 @@ object RefreshLoop {
     private suspend fun tick(context: Context) {
         val dao = AppContainer.database(context).dao()
         val start = HomeworkRefresher.startOfDayMillis()
-        for (groupKey in dao.todayGroups(start)) {
-            val cursor = dao.latestId(groupKey, start) ?: continue
-            if (cursor > Prefs.extractedUpTo(context, groupKey) && organizing.add(groupKey)) {
-                try {
-                    HomeworkRefresher.refreshGroup(context, groupKey, isManual = false)
-                } finally {
-                    organizing.remove(groupKey)
-                }
+        // 任何一个群有新消息 → 所有群合并进一次 AI 调用整理（不逐群分开发）
+        val hasNew = dao.todayGroups(start).any { key ->
+            (dao.latestId(key, start) ?: 0L) > Prefs.extractedUpTo(context, key)
+        }
+        if (hasNew && organizing.compareAndSet(false, true)) {
+            try {
+                HomeworkRefresher.refreshAllCombined(context, isManual = false)
+            } finally {
+                organizing.set(false)
             }
         }
     }

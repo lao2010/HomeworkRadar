@@ -159,7 +159,7 @@ private fun SubjectChip(label: String, selected: Boolean, glass: Boolean, onClic
 
 /**
  * 手动整理：不用内置 API Key，把给 AI 的提示词复制出去，自己找任意 AI 跑完，
- * 把输出贴回来解析入库。解析失败保留原文，可改后重试。
+ * 把输出贴回来解析入库。今天所有群合并成一份提示词、一次整理。
  */
 @Composable
 private fun ManualOrganizeDialog(context: Context, onDismiss: () -> Unit) {
@@ -167,17 +167,16 @@ private fun ManualOrganizeDialog(context: Context, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
 
-    // 今天有消息的群（key -> 显示名）
-    var groups by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    // 今天有消息的群数
+    var groupCount by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(Dispatchers.IO) {
-            groups = dao.todayGroups(com.lao2010.homeworkradar.work.HomeworkRefresher.startOfDayMillis())
-                .mapNotNull { key -> dao.groupNameOf(key)?.let { key to it } }
+            val start = com.lao2010.homeworkradar.work.HomeworkRefresher.startOfDayMillis()
+            groupCount = dao.todayGroups(start)
+                .count { dao.todayMessages(it, start).isNotEmpty() }
         }
     }
-    var selected by remember(groups) { mutableStateOf(groups.firstOrNull()) }
     var promptPair by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var promptError by remember { mutableStateOf<String?>(null) }
     var output by remember { mutableStateOf("") }
     var parsing by remember { mutableStateOf(false) }
     var parseError by remember { mutableStateOf<String?>(null) }
@@ -188,39 +187,28 @@ private fun ManualOrganizeDialog(context: Context, onDismiss: () -> Unit) {
         title = { Text("手动整理") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (groups.isEmpty()) {
+                if (groupCount == 0) {
                     Text("今天还没有收到任何群消息，无从整理。")
                 } else {
-                    // 第一步：选群
-                    Text("① 选择群", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        groups.forEach { g ->
-                            FilterChip(
-                                selected = selected?.first == g.first,
-                                onClick = { selected = g; promptPair = null; parseError = null },
-                                label = { Text(g.second, fontSize = 13.sp) }
-                            )
-                        }
-                    }
-                    // 第二步：复制提示词
                     Text(
-                        "② 复制提示词 → 发给你自己信得过的 AI（任意聊天窗口都行），它回复后把结果原样复制回来",
+                        "今天共 $groupCount 个群有消息，全部合并成一份提示词、一次整理。",
+                        fontSize = 13.sp, fontWeight = FontWeight.Medium
+                    )
+                    // 第一步：复制提示词
+                    Text(
+                        "① 复制提示词 → 发给你自己信得过的 AI（任意聊天窗口都行），它回复后把结果原样复制回来",
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
-                            enabled = selected != null && !parsing,
+                            enabled = !parsing,
                             onClick = {
-                                val g = selected?.first ?: return@Button
-                                promptError = null
+                                parseError = null
                                 scope.launch(Dispatchers.IO) {
                                     val p = com.lao2010.homeworkradar.work.HomeworkRefresher
-                                        .buildManualPrompt(context, g)
+                                        .buildManualPromptAll(context)
                                     promptPair = p
-                                    if (p == null) promptError = "该群今天没有消息"
+                                    if (p == null) parseError = "今天没有消息"
                                     else clipboard.setText(AnnotatedString(p.first + "\n\n" + p.second))
                                 }
                             }
@@ -231,11 +219,8 @@ private fun ManualOrganizeDialog(context: Context, onDismiss: () -> Unit) {
                             }) { Text("再次复制") }
                         }
                     }
-                    promptError?.let {
-                        Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                    }
-                    // 第三步：回贴输出
-                    Text("③ 粘贴 AI 的回复", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    // 第二步：回贴输出
+                    Text("② 粘贴 AI 的回复", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     OutlinedTextField(
                         value = output,
                         onValueChange = { output = it; parseError = null; doneMsg = null },
@@ -252,15 +237,14 @@ private fun ManualOrganizeDialog(context: Context, onDismiss: () -> Unit) {
                         Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
                     }
                     Button(
-                        enabled = selected != null && output.isNotBlank() && !parsing,
+                        enabled = output.isNotBlank() && !parsing,
                         onClick = {
-                            val g = selected?.first ?: return@Button
                             parsing = true
                             parseError = null
                             scope.launch(Dispatchers.IO) {
                                 try {
                                     val n = com.lao2010.homeworkradar.work.HomeworkRefresher
-                                        .applyManualResult(context, g, output)
+                                        .applyManualResultAll(context, output)
                                     doneMsg = "已入库 $n 条作业 ✓"
                                     kotlinx.coroutines.delay(900)
                                     kotlinx.coroutines.withContext(Dispatchers.Main) { onDismiss() }

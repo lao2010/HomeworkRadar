@@ -74,6 +74,10 @@ interface HomeworkDao {
     @Query("SELECT DISTINCT groupKey FROM raw_message WHERE postTime >= :startOfDay")
     suspend fun todayGroups(startOfDay: Long): List<String>
 
+    /** 历史上出现过的全部群 key（合并整理按 source_group 路由用） */
+    @Query("SELECT DISTINCT groupKey FROM raw_message")
+    suspend fun allGroups(): List<String>
+
     @Query("SELECT * FROM raw_message WHERE groupKey = :groupKey AND postTime >= :startOfDay ORDER BY postTime")
     suspend fun todayMessages(groupKey: String, startOfDay: Long): List<RawMessage>
 
