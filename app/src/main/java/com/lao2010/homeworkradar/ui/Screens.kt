@@ -565,12 +565,12 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             )
             OutlinedTextField(
                 value = pollSec, onValueChange = { pollSec = it.filter { c -> c.isDigit() }.take(2) },
-                label = { Text("轮询间隔（秒）") }, modifier = Modifier.weight(1f), singleLine = true,
+                label = { Text("兜底轮询（秒）") }, modifier = Modifier.weight(1f), singleLine = true,
             )
         }
         Text(
-            "默认 1 秒 / 3 秒，已在大屏观感与续航间平衡，建议别动。调大更省电：" +
-                "通知刷新是耗电大头，熄屏时自动降为 60 倍间隔、轮询降 5 倍，这里只影响亮屏时的节奏。" +
+            "v0.4.5 起改为事件驱动：消息到达由通知监听器即时唤醒整理，平时长睡不耗电。" +
+                "两个数值只是兜底节奏（通知刷新默认 30 秒、兜底轮询亮屏最短 15 秒、熄屏自动拉长 12 倍），调大更省电，一般不用动。" +
                 "保存后重启一次 App 生效。",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )

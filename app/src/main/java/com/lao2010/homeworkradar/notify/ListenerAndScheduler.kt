@@ -62,7 +62,10 @@ object ScreenState {
 
 object RefreshLoop {
 
-    /** 亮屏间隔来自设置（默认 3 秒）；熄屏 ×5（消息到达仍走通知回调落库，轮询只做触发兜底） */
+    /**
+     * 事件驱动：消息落库时由监听器即时唤醒（wakeUp），平时长睡不耗电。
+     * 轮询间隔仅作兜底：亮屏最短 15 秒、熄屏 ×12（3 分钟起），防唤醒信号丢失。
+     */
 
     /** 常驻前台通知的通道 / id（监听服务保活）。v2：MIN 档在状态栏不可见，升 LOW 并换 id */
     const val KEEP_CHANNEL = "keepalive_v2"
@@ -72,6 +75,12 @@ object RefreshLoop {
 
     /** 是否正在合并整理（原子开关，防止并发触发两次整理） */
     private val organizing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 新消息唤醒信号（conflated：连发多条只保留一个待处理信号） */
+    private val wake = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    /** 监听器落库新消息后调用：立刻唤醒整理，零轮询延迟 */
+    fun wakeUp() { wake.trySend(Unit) }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -87,10 +96,10 @@ object RefreshLoop {
                 } catch (e: Exception) {
                     android.util.Log.w("RefreshLoop", "tick error", e)
                 }
-                delay(
-                    Prefs.pollSeconds(appContext) * 1_000L *
-                        if (ScreenState.isOn) 1L else 5L
-                )
+                // 兜底长睡：期间被 wakeUp 即刻打断
+                val fallback = Prefs.pollSeconds(appContext).coerceAtLeast(15) * 1_000L *
+                    if (ScreenState.isOn) 1L else 12L
+                kotlinx.coroutines.withTimeoutOrNull(fallback) { wake.receive() }
             }
         }
     }
@@ -177,7 +186,7 @@ class HomeworkNotificationListener : NotificationListenerService() {
      * 熄屏期间没人看表，只保留保活心跳和完成度即可。
      */
     private fun startStatusTicker() {
-        val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
+        val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm") // 分钟级：秒级更新通知每次都是一次系统调用，纯耗电
         scope.launch {
             while (isActive) {
                 try {
@@ -250,7 +259,8 @@ class HomeworkNotificationListener : NotificationListenerService() {
                     contentHash = sha256("${sbn.key}|$sender|$content|${n.`when`}"),
                 )
             )
-            // 不触发任何任务：RefreshLoop 3 秒内会检测到新消息并重整
+            // 新消息已落库：立刻唤醒整理（事件驱动，不再依赖轮询撞见）
+            RefreshLoop.wakeUp()
         }
     }
 

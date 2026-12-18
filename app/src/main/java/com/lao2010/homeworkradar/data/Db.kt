@@ -216,7 +216,7 @@ object Prefs {
     fun setPollSeconds(context: Context, v: Int) = sp(context).edit().putInt("poll_seconds", v.coerceIn(1, 60)).apply()
 
     /** 常驻通知刷新间隔（秒，亮屏）：默认 1，设置页可调（建议别动） */
-    fun tickerSeconds(context: Context) = sp(context).getInt("ticker_seconds", 1).coerceIn(1, 60)
+    fun tickerSeconds(context: Context) = sp(context).getInt("ticker_seconds", 30).coerceIn(10, 60)
     fun setTickerSeconds(context: Context, v: Int) = sp(context).edit().putInt("ticker_seconds", v.coerceIn(1, 60)).apply()
 
     /** 用户自定义处理规则（追加到提示词末尾，优先级最高） */
