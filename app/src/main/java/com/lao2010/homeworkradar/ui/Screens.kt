@@ -110,6 +110,15 @@ fun HomeworkScreen(context: Context) {
                     ) // 顶部先垫筛选行高度：滑到顶时首张卡片不会压到标签
                 ) {
                     items(filtered, key = { it.id }) { hw -> HomeworkCard(context, hw) }
+                    // AI 标识：列在清单末尾，随内容一起滚动
+                    item {
+                        Text(
+                            "由 AI 整理，仅供参考",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+                        )
+                    }
                 }
             }
             if (showChips) {
@@ -766,9 +775,8 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
         }) { Text("重新运行首次设置向导") }
         HorizontalDivider()
         Text(
-            "模型提供商请务必选择你信任的。本 App 默认接入智谱（open.bigmodel.cn），" +
-                "仅因开发者本人信任而选用；群消息会原样发送到所配置的模型接口，可能涉及你的隐私信息。" +
-                "若你不信任智谱，请勿使用本软件。接口地址可自行更换为任何 OpenAI 兼容服务。",
+            "本 App 是本地工具，支持任意 OpenAI 兼容接口。配置教程以智谱为例" +
+                "（因其有长期免费模型），模型提供方由用户自行选择并自行承担信任判断。",
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 19.sp
         )
