@@ -135,7 +135,12 @@ fun HomeworkScreen(context: Context) {
     }
 }
 
-/** 学科筛选标签：玻璃模式用真实 backdrop 模糊+折射；普通模式不透明底（悬浮在列表上不能透字） */
+/**
+ * 学科筛选标签。
+ * ⚠ 玻璃模式【不能】用 drawBackdrop：标签在录入 barBackdrop 的页面内部，
+ * 玻璃套玻璃（嵌套 RenderEffect）会让底栏采样时 SIGSEGV 闪退（backdrop 库已知限制）。
+ * 故玻璃模式只用半透明着色；普通模式用不透明底（悬浮在列表上不能透字）。
+ */
 @Composable
 private fun SubjectChip(label: String, selected: Boolean, glass: Boolean, onClick: () -> Unit) {
     if (!glass) {
@@ -161,54 +166,24 @@ private fun SubjectChip(label: String, selected: Boolean, glass: Boolean, onClic
         }
         return
     }
-    val backdrop = LocalBarBackdrop.current
-    if (backdrop == null) {
-        // 没有可采样的 backdrop（理论不可达）：退化为半透明样式
-        Surface(
-            shape = Capsule(),
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(
-                1.dp,
-                if (selected) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-            ),
-            onClick = onClick
-        ) {
-            Text(
-                label,
-                Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            )
-        }
-        return
-    }
     val ctx = LocalContext.current
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val blurPx = with(density) { Prefs.glassBlurDp(ctx).dp.toPx() }
-    val tint = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-    else MaterialTheme.colorScheme.surface.copy(alpha = Prefs.glassContainerAlpha(ctx) + 0.08f)
-    Box(
-        Modifier
-            .clip(Capsule())
-            .clickable(onClick = onClick)
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { Capsule() },
-                effects = {
-                    if (blurPx > 0f) blur(blurPx)
-                    lens(8f.dp.toPx(), 8f.dp.toPx())
-                },
-                onDrawSurface = { drawRect(tint) }
-            )
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+    Surface(
+        shape = Capsule(),
+        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        else MaterialTheme.colorScheme.surface.copy(alpha = Prefs.glassContainerAlpha(ctx) + 0.12f),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)
+        ),
+        onClick = onClick
     ) {
         Text(
             label,
+            Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.primary
+            color = if (selected) MaterialTheme.colorScheme.onPrimary
             else MaterialTheme.colorScheme.onSurface
         )
     }
