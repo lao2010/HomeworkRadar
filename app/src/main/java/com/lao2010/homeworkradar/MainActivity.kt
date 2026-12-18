@@ -26,6 +26,7 @@ import com.lao2010.homeworkradar.ui.DebugScreen
 import com.lao2010.homeworkradar.ui.HomeworkScreen
 import com.lao2010.homeworkradar.ui.LiquidBottomTab
 import com.lao2010.homeworkradar.ui.LiquidBottomTabs
+import com.lao2010.homeworkradar.ui.LocalBarBackdrop
 import com.lao2010.homeworkradar.ui.LocalGlassBar
 import com.lao2010.homeworkradar.ui.OnboardingScreen
 import com.lao2010.homeworkradar.ui.RecordsScreen
@@ -92,7 +93,10 @@ class MainActivity : ComponentActivity() {
                                 .layerBackdrop(barBackdrop)
                         ) {
                             // 页面内容铺到栏下面：滚动时从玻璃栏底下穿过，折射看得到
-                            CompositionLocalProvider(LocalGlassBar provides true) { Page(tab) }
+                            CompositionLocalProvider(
+                                LocalGlassBar provides true,
+                                LocalBarBackdrop provides barBackdrop
+                            ) { Page(tab) }
                         }
                         LiquidBottomTabs(
                             selectedTabIndex = { tab }, // 必须读 Compose 状态，组件靠 snapshotFlow 观察

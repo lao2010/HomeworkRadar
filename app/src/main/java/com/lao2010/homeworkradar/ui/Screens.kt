@@ -3,6 +3,7 @@ package com.lao2010.homeworkradar.ui
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,8 +18,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -26,12 +29,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.shapes.Capsule
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
 import com.lao2010.homeworkradar.KeepAlive
 import com.lao2010.homeworkradar.data.AppContainer
 import com.lao2010.homeworkradar.data.ExtractionBatch
 import com.lao2010.homeworkradar.data.HomeworkItem
 import com.lao2010.homeworkradar.data.Prefs
 import com.lao2010.homeworkradar.net.GlmClient
+import com.lao2010.homeworkradar.net.UpdateChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -128,31 +135,81 @@ fun HomeworkScreen(context: Context) {
     }
 }
 
-/** 学科筛选标签：普通模式用 M3 FilterChip；玻璃模式（开了液态玻璃底栏）换成半透明胶囊玻璃样式 */
+/** 学科筛选标签：玻璃模式用真实 backdrop 模糊+折射；普通模式不透明底（悬浮在列表上不能透字） */
 @Composable
 private fun SubjectChip(label: String, selected: Boolean, glass: Boolean, onClick: () -> Unit) {
     if (!glass) {
-        FilterChip(selected = selected, onClick = onClick, label = { Text(label) })
+        Surface(
+            shape = Capsule(),
+            color = MaterialTheme.colorScheme.surface, // 不透明：卡片从底下穿过时不会透出文字
+            shadowElevation = 2.dp,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+            ),
+            onClick = onClick
+        ) {
+            Text(
+                label,
+                Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface
+            )
+        }
         return
     }
-    Surface(
-        shape = Capsule(),
-        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-        ),
-        onClick = onClick
+    val backdrop = LocalBarBackdrop.current
+    if (backdrop == null) {
+        // 没有可采样的 backdrop（理论不可达）：退化为半透明样式
+        Surface(
+            shape = Capsule(),
+            color = MaterialTheme.colorScheme.surface,
+            border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+            ),
+            onClick = onClick
+        ) {
+            Text(
+                label,
+                Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            )
+        }
+        return
+    }
+    val ctx = LocalContext.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val blurPx = with(density) { Prefs.glassBlurDp(ctx).dp.toPx() }
+    val tint = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    else MaterialTheme.colorScheme.surface.copy(alpha = Prefs.glassContainerAlpha(ctx) + 0.08f)
+    Box(
+        Modifier
+            .clip(Capsule())
+            .clickable(onClick = onClick)
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { Capsule() },
+                effects = {
+                    if (blurPx > 0f) blur(blurPx)
+                    lens(8f.dp.toPx(), 8f.dp.toPx())
+                },
+                onDrawSurface = { drawRect(tint) }
+            )
+            .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
         Text(
             label,
-            Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+            else MaterialTheme.colorScheme.onSurface
         )
     }
 }
@@ -693,6 +750,44 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
         }
 
         HorizontalDivider()
+
+        // 检查更新：联网读发行页 /api/version（带 cookie 门禁）
+        Text("检查更新", fontWeight = FontWeight.Medium)
+        var checking by remember { mutableStateOf(false) }
+        var updateMsg by remember { mutableStateOf<String?>(null) }
+        var updateNewer by remember { mutableStateOf(false) }
+        var latestVer by remember { mutableStateOf<String?>(null) }
+        Text("当前版本 v${UpdateChecker.currentVersion(context)}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(enabled = !checking, onClick = {
+                checking = true; updateMsg = null
+                scope.launch(Dispatchers.IO) {
+                    val r = UpdateChecker.check(context)
+                    updateNewer = r is UpdateChecker.Result.Newer
+                    latestVer = (r as? UpdateChecker.Result.Newer)?.latest
+                    updateMsg = when (r) {
+                        is UpdateChecker.Result.UpToDate -> "已是最新版本 ✓"
+                        is UpdateChecker.Result.Newer ->
+                            "发现新版本 ${r.latest}" +
+                                (r.sizeBytes?.let { "（${"%.1f".format(it / 1024.0 / 1024.0)} MB）" } ?: "")
+                        is UpdateChecker.Result.Error -> "检查失败：${r.message}"
+                    }
+                    checking = false
+                }
+            }) { Text(if (checking) "检查中…" else "检查更新") }
+            if (updateNewer && latestVer != null) {
+                Button(onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.DOWNLOAD_URL)))
+                    }
+                }) { Text("下载 $latestVer") }
+            }
+        }
+        updateMsg?.let {
+            Text(it, fontSize = 13.sp, color = if (updateNewer) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
+        HorizontalDivider()
         OutlinedButton(onClick = {
             Prefs.setOnboardingDone(context, false)
             (context as? android.app.Activity)?.recreate()
@@ -707,14 +802,14 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
         )
         }
 
-        // 悬浮保存按钮：常驻右下角，滚动到哪都能保存
+        // 悬浮保存按钮：常驻右下角，滚动到哪都能保存；玻璃模式下抬到玻璃栏之上
         Surface(
             shadowElevation = 8.dp,
             shape = Capsule(),
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 24.dp),
+                .padding(end = 20.dp, bottom = 24.dp + glassTailPadding().calculateBottomPadding()),
             onClick = { saveAll() }
         ) {
             Text(

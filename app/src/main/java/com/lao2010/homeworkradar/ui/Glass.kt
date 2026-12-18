@@ -9,6 +9,9 @@ import androidx.compose.ui.unit.dp
 /** 液态玻璃底栏是否显示：页面据此在滚动内容末尾留出栏高的空隙 */
 val LocalGlassBar = staticCompositionLocalOf { false }
 
+/** 页面内容被录进的 backdrop（玻璃模式下玻璃栏/标签都从它采样模糊与折射） */
+val LocalBarBackdrop = staticCompositionLocalOf<com.kyant.backdrop.Backdrop?> { null }
+
 /** 玻璃栏高度（含上下边距）：滚动内容末尾要多留这么多，最后一项才滚得出栏外 */
 private val GLASS_TAIL = 88.dp
 
