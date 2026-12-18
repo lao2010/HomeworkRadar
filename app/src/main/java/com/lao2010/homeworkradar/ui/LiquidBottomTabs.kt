@@ -66,9 +66,8 @@ fun LiquidBottomTabs(
     content: @Composable RowScope.() -> Unit
 ) {
     val isLightTheme = !isSystemInDarkTheme()
-    val accentColor =
-        if (isLightTheme) Color(0xFF0088FF)
-        else Color(0xFF0091FF)
+    // 强调色跟随设置页主题色（此前写死蓝色，主题色对导航栏不生效）
+    val accentColor = androidx.compose.material3.MaterialTheme.colorScheme.primary
     // 官方默认 0.4f，此处默认 0.12f，可在设置页滑杆调节
     val containerColor =
         if (isLightTheme) Color(0xFFFAFAFA).copy(containerAlpha)

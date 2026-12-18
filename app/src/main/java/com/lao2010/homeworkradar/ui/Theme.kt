@@ -7,6 +7,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import com.lao2010.homeworkradar.data.Prefs
 
@@ -32,10 +33,18 @@ fun AppTheme(prefsTick: Int = 0, content: @Composable () -> Unit) {
     }
     val dark = isSystemInDarkTheme()
     val base = if (dark) darkColorScheme() else lightColorScheme()
+    val scheme = if (custom != null) {
+        // 容器色也一并换成主题色，否则作业卡片科目标签等 container 元素不跟随
+        val on = if (custom.luminance() > 0.5f) Color.Black else Color.White
+        base.copy(
+            primary = custom, secondary = custom, tertiary = custom,
+            primaryContainer = custom, secondaryContainer = custom, tertiaryContainer = custom,
+            onPrimary = on, onSecondary = on, onTertiary = on,
+            onPrimaryContainer = on, onSecondaryContainer = on, onTertiaryContainer = on,
+        )
+    } else base
     MaterialTheme(
-        colorScheme = if (custom != null)
-            base.copy(primary = custom, secondary = custom, tertiary = custom)
-        else base,
+        colorScheme = scheme,
         content = content
     )
 }

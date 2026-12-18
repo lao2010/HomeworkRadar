@@ -14,8 +14,8 @@ android {
         applicationId = "com.lao2010.homeworkradar"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "0.4.2"
+        versionCode = 31
+        versionName = "0.4.3"
     }
 
     signingConfigs {
