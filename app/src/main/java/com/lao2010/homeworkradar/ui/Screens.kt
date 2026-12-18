@@ -166,16 +166,13 @@ private fun SubjectChip(label: String, selected: Boolean, glass: Boolean, onClic
         }
         return
     }
-    val ctx = LocalContext.current
+    // 玻璃模式下标签直接用主题色不透明底（可读性优先），不再做半透明/模糊
     Surface(
         shape = Capsule(),
-        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-        else MaterialTheme.colorScheme.surface.copy(alpha = Prefs.glassContainerAlpha(ctx) + 0.12f),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)
-        ),
+        color = if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.primaryContainer,
+        border = if (selected) null
+        else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)),
         onClick = onClick
     ) {
         Text(
