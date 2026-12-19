@@ -101,7 +101,7 @@ object HomeworkRefresher {
         return try {
             val items = ExtractParser.parse(raw)
             val dateStr = baseDate.format(DateTimeFormatter.ISO_LOCAL_DATE)
-            applyItems(ctx, groupKey, groupName, items, dateStr)
+            applyItems(ctx, groupKey, groupName, items, dateStr, purgeHistory = isManual)
             Prefs.setExtractedUpTo(ctx, groupKey, latest)
             dao.finishBatch(batchId, "DONE", System.currentTimeMillis(), null, raw)
             dao.pruneBatches()
@@ -152,15 +152,20 @@ object HomeworkRefresher {
         val groupName = dao.groupNameOf(groupKey) ?: groupKey
         val items = ExtractParser.parse(raw)
         val dateStr = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-        applyItems(ctx, groupKey, groupName, items, dateStr)
+        applyItems(ctx, groupKey, groupName, items, dateStr, purgeHistory = true)
         Prefs.setExtractedUpTo(ctx, groupKey, dao.latestId(groupKey, startOfDayMillis()) ?: 0L)
         return items.size
     }
 
-    /** 解析后的条目替换式入库（自动重整 / 手动整理共用） */
+    /**
+     * 解析后的条目替换式入库（自动重整 / 手动整理共用）。
+     * @param purgeHistory 手动整理=true：本次 AI 没有再给出的未确认旧条目一并删除（覆盖语义，issue #2）。
+     *   自动整理=false：提示词不含历史清单，AI 没提不代表过期，只清当天 daily，特殊条目跨天留存。
+     */
     private suspend fun applyItems(
         context: Context, groupKey: String, groupName: String,
         items: List<ExtractedItem>, dateStr: String,
+        purgeHistory: Boolean,
     ) {
         val dao = AppContainer.database(context).dao()
         val db = AppContainer.database(context)
@@ -200,6 +205,18 @@ object HomeworkRefresher {
                     createdAt = System.currentTimeMillis(),
                 )
             })
+
+            // 覆盖语义收尾（issue #2）：手动整理时提示词带全量历史清单，AI 本次没再给出的
+            // 未确认旧条目视为已过期（多为措辞变化后的旧特殊条目），删除，避免"追加不覆盖"。
+            // 用户已确认的条目永远保留。
+            if (purgeHistory) {
+                val newKeys = items.map { it.subject.ifBlank { groupName } to it.task }.toSet()
+                prior.forEach { old ->
+                    if (!old.confirmed && (old.subject to old.task) !in newKeys) {
+                        dao.deleteHomework(old.id)
+                    }
+                }
+            }
         }
     }
 
@@ -265,7 +282,7 @@ object HomeworkRefresher {
             val perGroup = mutableListOf<Summary>()
             for ((key, list) in routed) {
                 val name = dao.groupNameOf(key) ?: key
-                applyItems(ctx, key, name, list, baseDate.format(DateTimeFormatter.ISO_LOCAL_DATE))
+                applyItems(ctx, key, name, list, baseDate.format(DateTimeFormatter.ISO_LOCAL_DATE), purgeHistory = isManual)
                 Prefs.setExtractedUpTo(ctx, key, dao.latestId(key, start) ?: 0L)
                 total += list.size
                 perGroup.add(Summary(key, name, true, "清单 ${list.size} 条"))
@@ -328,7 +345,7 @@ object HomeworkRefresher {
         val dateStr = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
         for ((key, list) in routed) {
             val name = dao.groupNameOf(key) ?: key
-            applyItems(ctx, key, name, list, dateStr)
+            applyItems(ctx, key, name, list, dateStr, purgeHistory = true)
             Prefs.setExtractedUpTo(ctx, key, dao.latestId(key, startOfDayMillis()) ?: 0L)
         }
         return items.size
