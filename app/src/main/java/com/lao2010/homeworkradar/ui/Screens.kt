@@ -175,13 +175,20 @@ private fun SubjectChip(label: String, selected: Boolean, glass: Boolean, onClic
         }
         return
     }
-    // 玻璃模式下标签直接用主题色不透明底（可读性优先），不再做半透明/模糊
+    // 玻璃模式下标签用主题色的偏移色（向表面色混合）：卡片科目标签是纯主题色，
+    // 筛选标签压在卡片上时若同色会分不清哪块是标签、哪块是卡片（issue 反馈）
+    val chipSelected = androidx.compose.ui.graphics.lerp(
+        MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface, 0.22f
+    )
+    val chipIdle = androidx.compose.ui.graphics.lerp(
+        MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.surface, 0.35f
+    )
     Surface(
         shape = Capsule(),
-        color = if (selected) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.primaryContainer,
+        color = if (selected) chipSelected else chipIdle,
+        shadowElevation = 3.dp,
         border = if (selected) null
-        else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)),
+        else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
         onClick = onClick
     ) {
         Text(
@@ -385,7 +392,6 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
     var listenPkgs by remember { mutableStateOf(Prefs.listenPackages(context).joinToString("\n")) }
     var pollSec by remember { mutableStateOf(Prefs.pollSeconds(context).toString()) }
     var tickerSec by remember { mutableStateOf(Prefs.tickerSeconds(context).toString()) }
-    var savedTick by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testOk by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
@@ -464,7 +470,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
         )
         pollSec.toIntOrNull()?.let { Prefs.setPollSeconds(context, it) }
         tickerSec.toIntOrNull()?.let { Prefs.setTickerSeconds(context, it) }
-        savedTick = true
+        android.widget.Toast.makeText(context, "已保存", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -491,7 +497,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
 
         Text("API 设置", fontWeight = FontWeight.Medium)
         OutlinedTextField(
-            value = apiKey, onValueChange = { apiKey = it; savedTick = false },
+            value = apiKey, onValueChange = { apiKey = it },
             label = { Text("API Key") },
             placeholder = { Text("在 open.bigmodel.cn 获取") },
             modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -502,12 +508,12 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             modifier = Modifier.clickable { openHelp() }
         )
         OutlinedTextField(
-            value = baseUrl, onValueChange = { baseUrl = it; savedTick = false },
+            value = baseUrl, onValueChange = { baseUrl = it },
             label = { Text("接口地址") },
             modifier = Modifier.fillMaxWidth(), singleLine = true,
         )
         OutlinedTextField(
-            value = model, onValueChange = { model = it; savedTick = false },
+            value = model, onValueChange = { model = it },
             label = { Text("模型名") },
             modifier = Modifier.fillMaxWidth(), singleLine = true,
         )
@@ -515,9 +521,6 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             OutlinedButton(enabled = !testing, onClick = { runTest() }) {
                 Text(if (testing) "测试中…" else "测试连接")
             }
-        }
-        if (savedTick) {
-            Text("已保存 ✓", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
         }
         testResult?.let {
             Text(
@@ -535,7 +538,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         OutlinedTextField(
-            value = rules, onValueChange = { rules = it; savedTick = false },
+            value = rules, onValueChange = { rules = it },
             placeholder = { Text(
                 "示例：\n内容为[图片]或[链接]的消息一律忽略\n所有作业默认当天 20:00 截止\n只关心语数英三科的作业",
                 fontSize = 12.sp
@@ -555,7 +558,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         OutlinedTextField(
-            value = listenPkgs, onValueChange = { listenPkgs = it; savedTick = false },
+            value = listenPkgs, onValueChange = { listenPkgs = it },
             placeholder = { Text(
                 "com.tencent.mobileqq\ncom.tencent.tim\ncom.tencent.mm",
                 fontSize = 12.sp
@@ -793,7 +796,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             onClick = { saveAll() }
         ) {
             Text(
-                if (savedTick) "已保存 ✓" else "保存",
+"保存",
                 Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
                 color = MaterialTheme.colorScheme.onPrimary,
                 fontWeight = FontWeight.SemiBold, fontSize = 15.sp
