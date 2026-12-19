@@ -565,7 +565,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             ) },
             modifier = Modifier.fillMaxWidth().height(110.dp),
         )
-        Text("清空则恢复默认（QQ/TIM）。修改后点上方「保存」生效。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("清空则恢复默认（QQ/TIM）。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         HorizontalDivider()
 
@@ -581,9 +581,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             )
         }
         Text(
-            "v0.4.5 起改为事件驱动：消息到达由通知监听器即时唤醒整理，平时长睡不耗电。" +
-                "两个数值只是兜底节奏（通知刷新默认 30 秒、兜底轮询亮屏最短 15 秒、熄屏自动拉长 12 倍），调大更省电，一般不用动。" +
-                "保存后重启一次 App 生效。",
+            "消息到达时自动即时整理，平时长睡省电。两个数值只是兜底，一般不用动；改后重启 App 生效。",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
@@ -610,8 +608,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
         }
         if (listenerOn && !listenerHealthy) {
             Text(
-                "这是部分 ROM（vivo 等）在卸载重装后的后遗症：权限显示已开，但监听服务实际没连接。" +
-                    "去「通知使用权」把作业雷达先关掉再重新打开即可恢复；若还提示假死，解锁亮屏打开一次本 App 再看。",
+                "部分 ROM（如 vivo）重装后权限显示已开但实际没连接。去「通知使用权」把本 App 关掉再打开即可恢复。",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Button(onClick = {
