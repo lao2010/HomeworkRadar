@@ -84,6 +84,10 @@ object RefreshLoop {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** 最近一次整理检查的时间（常驻通知显示「上次刷新」用） */
+    @Volatile var lastTickAt: Long = 0L
+        private set
+
     fun start(context: Context) {
         if (started) return
         started = true
@@ -105,6 +109,7 @@ object RefreshLoop {
     }
 
     private suspend fun tick(context: Context) {
+        lastTickAt = System.currentTimeMillis()
         val dao = AppContainer.database(context).dao()
         val start = HomeworkRefresher.startOfDayMillis()
         // 任何一个群有新消息 → 所有群合并进一次 AI 调用整理（不逐群分开发）
@@ -186,7 +191,7 @@ class HomeworkNotificationListener : NotificationListenerService() {
      * 熄屏期间没人看表，只保留保活心跳和完成度即可。
      */
     private fun startStatusTicker() {
-        val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm") // 分钟级：秒级更新通知每次都是一次系统调用，纯耗电
+        val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
         scope.launch {
             while (isActive) {
                 try {
@@ -194,12 +199,14 @@ class HomeworkNotificationListener : NotificationListenerService() {
                     val total = dao.homeworkCount()
                     val done = dao.homeworkDoneCount()
                     val pct = if (total == 0) 100 else done * 100 / total
-                    if (ScreenState.isOn) {
-                        val now = java.time.LocalTime.now().format(timeFmt)
-                        updateKeepNotification("$now · 作业完成 $pct%")
-                    } else {
-                        updateKeepNotification("作业完成 $pct% · 熄屏省电中")
-                    }
+                    // 文案不区分亮/熄屏（issue #1）：熄屏时 ticker 被拉长，切屏后旧标语会挂很久，
+                    // 「运行中 + 上次刷新时间」在任何时刻都合理
+                    val last = java.time.Instant.ofEpochMilli(RefreshLoop.lastTickAt)
+                        .atZone(java.time.ZoneId.systemDefault()).format(timeFmt)
+                    updateKeepNotification(
+                        if (RefreshLoop.lastTickAt > 0) "作业雷达运行中 · 作业完成 $pct%（上次刷新 $last）"
+                        else "作业雷达运行中 · 作业完成 $pct%"
+                    )
                 } catch (e: Exception) {
                     android.util.Log.w("KeepAlive", "ticker error", e)
                 }
