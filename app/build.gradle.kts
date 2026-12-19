@@ -14,8 +14,18 @@ android {
         applicationId = "com.lao2010.homeworkradar"
         minSdk = 26
         targetSdk = 34
-        versionCode = 35
-        versionName = "0.4.7"
+        versionCode = 36
+        versionName = "0.4.8"
+    }
+
+    // 按 CPU 架构拆分 APK:arm64-v8a / armeabi-v7a / x86_64,外加一个通用包
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
     }
 
     signingConfigs {
@@ -31,6 +41,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+
             signingConfig = signingConfigs.getByName("release")
         }
     }
@@ -63,6 +74,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+
     // LocalLifecycleOwner（首启向导返回前台时刷新权限状态）
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
 
@@ -72,6 +84,7 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.4.0")
     // 底栏图标
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
+
     implementation("androidx.compose.runtime:runtime:$compose")
     implementation("androidx.compose.animation:animation:$compose")
 
@@ -83,6 +96,7 @@ dependencies {
 
     // 液态玻璃底栏（设置页开关，默认关闭）
     implementation("io.github.kyant0:backdrop:2.0.1")
+
     implementation("io.github.kyant0:shapes:1.2.1")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
