@@ -38,20 +38,45 @@ jobs:
       - name: Run unit tests
         run: gradle :app:testDebugUnitTest --no-daemon
 
-      - name: Build release APK
+      # build.gradle.kts 的 splits 配置会让这一步同时产出
+      # arm64-v8a / armeabi-v7a / x86_64 / universal 四个 APK
+      - name: Build release APKs (per-ABI + universal)
         run: gradle :app:assembleRelease --no-daemon
+
+      - name: Collect and rename APKs
+        run: |
+          mkdir -p dist
+          VERSION="${GITHUB_REF_NAME#v}"
+          for f in app/build/outputs/apk/release/*.apk; do
+            base=$(basename "$f")
+            case "$base" in
+              *arm64-v8a*)  abi="arm64-v8a"  ;;
+              *armeabi-v7a*) abi="armeabi-v7a" ;;
+              *x86_64*)     abi="x86_64"     ;;
+              *x86*)        abi="x86"        ;;
+              *universal*)  abi="universal"  ;;
+              *)            abi="all"        ;;
+            esac
+            new="HomeworkRadar-${VERSION}-${abi}.apk"
+            cp "$f" "dist/$new"
+            echo "packaged: $new ($(du -h "dist/$new" | cut -f1))"
+          done
+          ls -l dist
+          if [ "$(ls dist/*.apk | wc -l)" -lt 2 ]; then
+            echo "::warning::只产出一个 APK,splits 可能未生效,请检查 app/build.gradle.kts"
+          fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HomeworkRadar-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: HomeworkRadar-release-apks
+          path: dist/*.apk
 
-      - name: Attach APK to release
+      - name: Attach APKs to release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/release/*.apk
+          files: dist/*.apk
           body_path: release_notes.md          # 人工撰写的更新日志正文
           append_body: true                    # 追加自动生成的 commit 明细
           generate_release_notes: true         # 自动按 commit 生成更新日志，发行页会展示
