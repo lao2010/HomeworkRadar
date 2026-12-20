@@ -1,7 +1,5 @@
 # =============================================================
 # CodeQL Advanced —— HomeworkRadar 代码安全扫描
-# 语言：Kotlin/Java (Android) + GitHub Actions 工作流本身
-# 结果会出现在仓库 Security -> Code scanning 标签页
 # =============================================================
 name: "CodeQL Advanced"
 
@@ -11,18 +9,15 @@ on:
   pull_request:
     branches: [ "main" ]
   schedule:
-    - cron: '32 7 * * 1'   # 每周一自动扫描一次（UTC 时间）
+    - cron: '32 7 * * 1'
 
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
     permissions:
-      # 上传扫描结果到 Security 页面所需
       security-events: write
-      # 读取 Actions 元数据
       actions: read
-      # 读取仓库内容
       contents: read
       packages: read
 
@@ -30,10 +25,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # 扫描 Actions 工作流 yml 文件，无需构建
           - language: actions
             build-mode: none
-          # Kotlin / Java：Android 项目需手动构建（autobuild 识别不了 AGP）
           - language: java-kotlin
             build-mode: manual
 
@@ -41,51 +34,40 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      # ---------- Android 构建环境 ----------
-
-      # README 要求 JDK 17+
-      - name: Set up JDK 17
+      # 与仓库 build.yml 保持一致：JDK 21
+      - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          distribution: temurin
+          java-version: '21'
 
-      # 关键修复 1：固定 Gradle 8.14（README 要求）
-      # runner 预装的 Gradle 9.9.4 与 AGP 8.x 不兼容，
-      # 会报 "InternalProblems 在 Gradle 9.6.0 中被移除"
-      - name: Set up Gradle 8.14
+      # 固定 Gradle 8.14（与 build.yml 一致，避免 runner 预装 9.x 与 AGP 不兼容）
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14'
-          cache-read-only: false
 
-      # 关键修复 2：安装 Pillow（gen_icons.py 依赖，runner 默认没有）
-      - name: Install Pillow
-        run: python3 -m pip install --quiet pillow
+      # ✅ 关键修复：源图是 base64 分片，先解码再生成图标
+      - name: Generate launcher icons
+        run: |
+          python3 -m pip install --quiet pillow
+          base64 -d <(cat icon/launcher_source.jpg.b64.part*) > /tmp/launcher_source.jpg
+          python3 scripts/gen_icons.py /tmp/launcher_source.jpg
 
-      # README：图标 PNG 由 gen_icons.py 在构建前生成
-      # 注意：这里不再用 "|| echo 跳过" 吞掉错误——
-      # 图标生成失败应当让整个 job 失败，避免构建出带旧图标的 APK
-      - name: Generate icons
-        run: python3 scripts/gen_icons.py icon/source.jpg
-
-      # ---------- CodeQL ----------
-
-      # 初始化 CodeQL，创建对应语言的数据库
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          # 可选：启用更多扫描规则（会变慢但覆盖更全）
+          # 可选：启用更多扫描规则
           # queries: security-extended,security-and-quality
 
-      # manual 构建模式：CodeQL 会监控这次构建来提取代码信息
+      # manual 构建模式：CodeQL 监控这次构建来提取代码信息
+      # Debug 构建足够 CodeQL 分析用，比 Release 快
       - name: Build project (manual)
         if: matrix.build-mode == 'manual'
         run: gradle :app:assembleDebug --no-daemon
 
-      # 执行分析并上传结果
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
         with:
