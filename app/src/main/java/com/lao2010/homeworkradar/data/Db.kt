@@ -198,6 +198,13 @@ object Prefs {
         sp(context).getString("model", GlmClient.DEFAULT_MODEL) ?: GlmClient.DEFAULT_MODEL
     fun setModel(context: Context, v: String) = sp(context).edit().putString("model", v).apply()
 
+    /** 常用模型列表（下拉框与管理面板共用），始终保证当前 model 在列表里 */
+    fun modelList(context: Context): Set<String> =
+        (sp(context).getStringSet("model_list", null) ?: setOf(GlmClient.DEFAULT_MODEL)) +
+            if (model(context).isNotBlank()) setOf(model(context)) else emptySet()
+    fun setModelList(context: Context, v: Set<String>) =
+        sp(context).edit().putStringSet("model_list", v.filter { it.isNotBlank() }.toSet()).apply()
+
     /** 接口地址，默认智谱 OpenAI 兼容接口 */
     fun baseUrl(context: Context) =
         sp(context).getString("base_url", GlmClient.DEFAULT_BASE_URL) ?: GlmClient.DEFAULT_BASE_URL

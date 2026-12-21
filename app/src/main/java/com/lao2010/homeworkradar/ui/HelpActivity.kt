@@ -30,7 +30,7 @@ class HelpActivity : ComponentActivity() {
                             title = { Text("帮助") },
                             navigationIcon = {
                                 // 工程未引入图标库，用文字绘制返回键，避免为单个图标新增依赖
-                                IconButton(onClick = { finish() }) { Text("← 返回") }
+                                IconButton(onClick = { finish() }) { Text("←") }
                             }
                         )
                     }

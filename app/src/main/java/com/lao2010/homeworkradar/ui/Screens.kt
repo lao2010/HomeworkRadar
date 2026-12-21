@@ -512,14 +512,77 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             label = { Text("接口地址") },
             modifier = Modifier.fillMaxWidth(), singleLine = true,
         )
-        OutlinedTextField(
-            value = model, onValueChange = { model = it },
-            label = { Text("模型名") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 模型名：下拉框（内容=常用模型列表）+ 管理模型按钮
+        var modelMenuOpen by remember { mutableStateOf(false) }
+        var managingModels by remember { mutableStateOf(false) }
+        var editList by remember { mutableStateOf(Prefs.modelList(context).toList()) }
+        Box(Modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = model, onValueChange = { model = it },
+                label = { Text("模型名") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                trailingIcon = {
+                    // 工程未引入图标库，用文字画下拉箭头
+                    Text(
+                        if (modelMenuOpen) "▲" else "▼",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clickable { modelMenuOpen = true }
+                    )
+                }
+            )
+            DropdownMenu(expanded = modelMenuOpen, onDismissRequest = { modelMenuOpen = false }) {
+                Prefs.modelList(context).sorted().forEach { m ->
+                    DropdownMenuItem(
+                        text = { Text(if (m == model) "✓ $m" else m) },
+                        onClick = { model = m; modelMenuOpen = false }
+                    )
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(enabled = !testing, onClick = { runTest() }) {
                 Text(if (testing) "测试中…" else "测试连接")
+            }
+            OutlinedButton(onClick = {
+                if (managingModels) {
+                    // 确认：保存模型列表；当前模型若被删掉，落到列表第一项
+                    val cleaned = editList.filter { it.isNotBlank() }.toSet()
+                    Prefs.setModelList(context, cleaned)
+                    if (model !in cleaned) model = cleaned.firstOrNull() ?: GlmClient.DEFAULT_MODEL
+                    managingModels = false
+                } else {
+                    editList = Prefs.modelList(context).toList()
+                    managingModels = true
+                }
+            }) {
+                Text(if (managingModels) "确认" else "管理模型")
+            }
+        }
+        if (managingModels) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                editList.forEachIndexed { i, name ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { v -> editList = editList.toMutableList().also { it[i] = v } },
+                            label = { Text("模型 ${i + 1}") },
+                            modifier = Modifier.weight(1f), singleLine = true,
+                        )
+                        // 工程未引入图标库，删除用文字按钮
+                        Text(
+                            "✕",
+                            fontSize = 16.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .clickable { editList = editList.toMutableList().also { it.removeAt(i) } }
+                                .padding(8.dp)
+                        )
+                    }
+                }
+                OutlinedButton(onClick = { editList = editList + GlmClient.DEFAULT_MODEL }) {
+                    Text("＋ 添加模型")
+                }
             }
         }
         testResult?.let {

@@ -14,8 +14,8 @@ android {
         applicationId = "com.lao2010.homeworkradar"
         minSdk = 26
         targetSdk = 34
-        versionCode = 39
-        versionName = "0.5.1"
+        versionCode = 40
+        versionName = "0.6.0"
     }
 
     // 按 CPU 架构拆分 APK:arm64-v8a / armeabi-v7a / x86_64,外加一个通用包
