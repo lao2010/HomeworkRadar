@@ -111,6 +111,16 @@ object RefreshLoop {
     private suspend fun tick(context: Context) {
         lastTickAt = System.currentTimeMillis()
         val dao = AppContainer.database(context).dao()
+        // 每日一次：凌晨期间首次活动时清理「已完成且已过期」的条目（过期 daily / 截止已过的已完成条目）
+        val today = java.time.LocalDate.now().toString()
+        if (Prefs.lastCleanupDay(context) != today) {
+            Prefs.setLastCleanupDay(context, today)
+            try {
+                dao.purgeDoneExpired(today)
+            } catch (e: Exception) {
+                android.util.Log.w("RefreshLoop", "daily purge error", e)
+            }
+        }
         val start = HomeworkRefresher.startOfDayMillis()
         // 任何一个群有新消息 → 所有群合并进一次 AI 调用整理（不逐群分开发）
         val hasNew = dao.todayGroups(start).any { key ->
