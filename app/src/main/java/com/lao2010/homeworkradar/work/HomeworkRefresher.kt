@@ -280,7 +280,9 @@ object HomeworkRefresher {
             val routed = routeItems(ctx, items)
             var total = 0
             val perGroup = mutableListOf<Summary>()
-            for ((key, list) in routed) {
+            // 手动整理对全部参与群对账，AI 没提的群视为无作业清空
+            for (key in withMessages) {
+                val list = routed[key] ?: emptyList()
                 val name = dao.groupNameOf(key) ?: key
                 applyItems(ctx, key, name, list, baseDate.format(DateTimeFormatter.ISO_LOCAL_DATE), purgeHistory = isManual)
                 Prefs.setExtractedUpTo(ctx, key, dao.latestId(key, start) ?: 0L)
@@ -343,9 +345,14 @@ object HomeworkRefresher {
         val routed = routeItems(ctx, items)
         val dao = AppContainer.database(ctx).dao()
         val dateStr = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-        for ((key, list) in routed) {
+        // 对参与整理的全部群对账（提示词就是按这些群生成的）：
+        // AI 没有输出条目的群 = 该群无作业，也要走一遍入库清空旧条目
+        // （bug：只遍历 routed，强制贴"无作业"时 routed 为空，旧条目一条不删）
+        val groups = dao.todayGroups(startOfDayMillis())
+            .filter { dao.todayMessages(it, startOfDayMillis()).isNotEmpty() }
+        for (key in groups) {
             val name = dao.groupNameOf(key) ?: key
-            applyItems(ctx, key, name, list, dateStr, purgeHistory = true)
+            applyItems(ctx, key, name, routed[key] ?: emptyList(), dateStr, purgeHistory = true)
             Prefs.setExtractedUpTo(ctx, key, dao.latestId(key, startOfDayMillis()) ?: 0L)
         }
         return items.size

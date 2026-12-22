@@ -112,8 +112,8 @@ interface HomeworkDao {
     @Query("DELETE FROM homework_item WHERE groupKey = :groupKey AND messageDate = :date AND kind = 'daily'")
     suspend fun deleteHomeworkForDay(groupKey: String, date: String)
 
-    /** 每日凌晨清理：删除已完成且已过期的条目（过期 daily / 截止时间已过的已完成条目），未完成与已确认的不动 */
-    @Query("DELETE FROM homework_item WHERE done = 1 AND confirmed = 0 AND ((kind = 'daily' AND messageDate < :today) OR (deadline IS NOT NULL AND deadline < :today))")
+    /** 每日凌晨清理：删除已完成且已过期的条目（AI 判完成或用户勾确认都算完成），未完成的不动 */
+    @Query("DELETE FROM homework_item WHERE (done = 1 OR confirmed = 1) AND ((kind = 'daily' AND messageDate < :today) OR (deadline IS NOT NULL AND deadline < :today))")
     suspend fun purgeDoneExpired(today: String)
 
     /** 该群全部条目（手动重整时附给 AI 的历史清单） */
