@@ -41,6 +41,14 @@ class MainActivity : ComponentActivity() {
         SETTINGS("设置", Icons.Outlined.Settings),
     }
 
+    // 静止帧率归零：内容不变时窗口降到最低刷新率档，内容变化时切回最高档
+    private var frameRateController: com.lao2010.homeworkradar.ui.FrameRateController? = null
+
+    override fun onDestroy() {
+        frameRateController?.dispose()
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -52,6 +60,7 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         com.lao2010.homeworkradar.notify.RefreshLoop.start(this)
+        frameRateController = com.lao2010.homeworkradar.ui.FrameRateController.install(this)
         setContent {
             val act = this
             var glass by remember { mutableStateOf(Prefs.liquidGlass(act)) }

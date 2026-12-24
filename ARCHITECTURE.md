@@ -24,6 +24,13 @@ QQ群通知 → 通知监听落库 → 事件驱动唤醒（轮询兜底）→ �
 | 网络层 | `net/GlmClient.kt` | HttpURLConnection 直连 OpenAI 兼容接口，零第三方依赖 |
 | 存储 | `data/Db.kt` | Room 三表 + Prefs 配置 |
 | UI | `ui/` + `MainActivity` | 作业 / 记录 / 调试 / 设置 / 帮助 |
+| 帧率控制 | `ui/FrameRateController.kt` | 静止帧率归零：页面内容无变化时窗口不产生新帧并把显示模式降到设备最低刷新率档；内容一变（OnPreDrawListener 即时感知）切回最高档（≤144Hz） |
+
+## 静止帧率归零
+
+- 页面静止时 Compose 本来就不绘制（失效驱动），但仍会以窗口申请的显示模式拉住面板刷新率；控制器在静止 800ms 后把 `preferredDisplayModeId` 切到设备支持的最低档，内容变化瞬间切回 ≤144Hz 的最高档。
+- 「内容变化」信号是 decorView 的 `OnPreDrawListener`——只在窗口真的要绘制一帧时回调，零开销、不调度帧；150ms 轮询协程只做降档判定，同样不产生帧。
+- 切档自身可能触发一次布局帧，用 120ms 宽限窗吞掉，避免静止↔活动来回抖动；设备只有单一显示模式时功能自动不生效。
 
 ## 触发机制：待整理变量（无时间节流）
 
