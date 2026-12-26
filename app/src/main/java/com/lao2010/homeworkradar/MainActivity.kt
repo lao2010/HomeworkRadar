@@ -7,7 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Assignment
-import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Backpack
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.lao2010.homeworkradar.data.Prefs
 import com.lao2010.homeworkradar.ui.AppTheme
-import com.lao2010.homeworkradar.ui.DebugScreen
+import com.lao2010.homeworkradar.ui.BagScreen
 import com.lao2010.homeworkradar.ui.HomeworkScreen
 import com.lao2010.homeworkradar.ui.LiquidBottomTab
 import com.lao2010.homeworkradar.ui.LiquidBottomTabs
@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
     private enum class Tab(val label: String, val icon: ImageVector) {
         HOME("作业", Icons.AutoMirrored.Outlined.Assignment),
         RECORDS("记录", Icons.Outlined.History),
-        DEBUG("调试", Icons.Outlined.BugReport),
+        BAG("理包", Icons.Outlined.Backpack),
         SETTINGS("设置", Icons.Outlined.Settings),
     }
 
@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
                 when (tab) {
                     0 -> HomeworkScreen(act)
                     1 -> RecordsScreen(act)
-                    2 -> DebugScreen(act)
+                    2 -> BagScreen(act)
                     else -> SettingsScreen(act) {
                         glass = Prefs.liquidGlass(act)
                         uiTick++

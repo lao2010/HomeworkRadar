@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.shapes.Capsule
@@ -97,7 +98,7 @@ fun HomeworkScreen(context: Context) {
         Box(Modifier.weight(1f)) {
             if (filtered.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("暂无作业。\n先到「设置」页填 API Key，再到「调试」页注入消息测试。", lineHeight = 22.sp)
+                    Text("暂无作业。\n先到「设置」页填 API Key，再到「记录」页注入消息测试。", lineHeight = 22.sp)
                 }
             } else {
                 val density = LocalDensity.current
@@ -865,10 +866,11 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
     }
 }
 
-/* ---------- 调试注入页 ---------- */
+/* ---------- 手动注入（记录页内的测试区块） ---------- */
 
+/** 注入表单 + 最近抽取批次：从原「调试」页整体移入「记录」页末尾 */
 @Composable
-fun DebugScreen(context: Context) {
+private fun InjectionSection(context: Context) {
     val dao = AppContainer.database(context).dao()
     var groupName by remember { mutableStateOf("") }
     var msgText by remember { mutableStateOf("") }
@@ -877,11 +879,12 @@ fun DebugScreen(context: Context) {
     val batches by dao.recentBatches().collectAsState(initial = emptyList())
 
     Column(
-        Modifier.fillMaxSize().glassTail().padding(16.dp),
+        Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("调试注入", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("粘贴消息样本（每行一条，格式：发送者: 内容），跳过攒批立即抽取。", fontSize = 13.sp)
+        HorizontalDivider()
+        Text("注入测试", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text("粘贴群消息样本（每行一条，格式：发送者: 内容），立即抽取、不攒批。", fontSize = 13.sp)
 
         OutlinedTextField(
             value = groupName, onValueChange = { groupName = it },
@@ -929,14 +932,12 @@ fun DebugScreen(context: Context) {
                     )
                 }
             }
-        ) { Text("注入并立即抽取") }
+        ) { Text("注入并抽取") }
         if (result.isNotBlank()) Text(result, fontSize = 13.sp, color = Color(0xFF2E7D32))
 
         HorizontalDivider()
-        Text("最近批次", fontWeight = FontWeight.Medium)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(batches) { b -> BatchRow(b) }
-        }
+        Text("最近抽取批次", fontWeight = FontWeight.Medium)
+        batches.forEach { b -> BatchRow(b) }
     }
 }
 
@@ -956,7 +957,104 @@ private fun BatchRow(b: ExtractionBatch) {
     }
 }
 
-/* ---------- 记录页：当天监听到的原始消息（可编辑） ---------- */
+/* ---------- 理包页：出门前对照作业清单逐项勾选，纯内存不落库 ---------- */
+
+/**
+ * 帮助用户整理书包、避免忘带作业：列出每一项作业，勾选表示已装包。
+ * 勾选状态只存在内存里——点「重置」或离开本页（页面出组合）都自动清零，没有任何落库。
+ */
+@Composable
+fun BagScreen(context: Context) {
+    val dao = AppContainer.database(context).dao()
+    val items by dao.allHomework().collectAsState(initial = emptyList())
+    val packed = remember { mutableStateMapOf<Long, Boolean>() }
+
+    // 每次进入本页都重置勾选（切走再切回时组合重建，这里再加一道保险）
+    LaunchedEffect(Unit) { packed.clear() }
+
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("理包", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                "出门前逐项勾选，避免忘带作业",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(onClick = { packed.clear() }) { Text("重置") }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        Box(Modifier.weight(1f)) {
+            if (items.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("暂无作业。\n先到「设置」页填 API Key，再到「记录」页注入消息测试。", lineHeight = 22.sp)
+                }
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = glassTailPadding()
+                ) {
+                    items(items, key = { it.id }) { hw ->
+                        BagCard(hw, packed[hw.id] == true) { on ->
+                            if (on) packed[hw.id] = true else packed.remove(hw.id)
+                        }
+                    }
+                    item {
+                        Text(
+                            "勾选不保存：重置或离开本页后自动清零",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 理包卡片：与主页作业卡同款布局（科目标签 + 内容 + 右侧勾选框），勾选后划线置灰 */
+@Composable
+private fun BagCard(hw: HomeworkItem, packed: Boolean, onToggle: (Boolean) -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (packed) MaterialTheme.colorScheme.surfaceVariant
+            else MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Text(hw.subject, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 13.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    hw.task,
+                    fontWeight = FontWeight.Medium, fontSize = 16.sp,
+                    textDecoration = if (packed) TextDecoration.LineThrough else null,
+                    color = if (packed) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurface
+                )
+                hw.detail?.let {
+                    Spacer(Modifier.height(2.dp))
+                    Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Checkbox(checked = packed, onCheckedChange = onToggle)
+        }
+    }
+}
+
+/* ---------- 记录页：当天监听到的原始消息（可编辑）+ 注入测试 ---------- */
 
 /** 记录编辑对话框状态：existing != null 为修改，null 为新增 */
 private class RecordEditState(
@@ -1019,7 +1117,7 @@ fun RecordsScreen(context: Context) {
     ) }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("记录", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("消息记录", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         val groupCount = messages.map { it.groupKey }.distinct().size
         Text(
@@ -1030,7 +1128,7 @@ fun RecordsScreen(context: Context) {
 
         if (messages.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("今天还没有收到任何消息。\n确认已授予「通知使用权」，且有群消息进来。", lineHeight = 22.sp)
+                Text("今天还没有收到任何消息。\n确认已授予「通知使用权」，且有群消息进来。\n也可在下方「注入测试」手动补几条消息体验流程。", lineHeight = 22.sp)
             }
         } else {
             // 按群分组，组间保持最新消息在前；组内按时间正序，符合聊天阅读习惯
@@ -1094,6 +1192,8 @@ fun RecordsScreen(context: Context) {
                         }
                     }
                 }
+                // 原「调试」页内容移到这里：注入表单 + 最近抽取批次
+                item { InjectionSection(context) }
             }
         }
     }
