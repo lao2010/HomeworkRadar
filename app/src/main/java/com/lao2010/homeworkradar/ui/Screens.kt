@@ -21,6 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -43,6 +45,7 @@ import com.lao2010.homeworkradar.net.UpdateChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -598,7 +601,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
 
         Text("自定义处理规则", fontWeight = FontWeight.Medium)
         Text(
-            "每行一条，会原样追加到给 AI 的提示词末尾，优先级最高。下次重整时生效。",
+            "每行一条，追加到提示词末尾，优先级最高。",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         OutlinedTextField(
@@ -609,27 +612,18 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             ) },
             modifier = Modifier.fillMaxWidth().height(150.dp),
         )
-        Text(
-            "修改后点上方「保存」生效",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
         HorizontalDivider()
 
         Text("监听的应用", fontWeight = FontWeight.Medium)
         Text(
-            "只读取下面这些应用（按包名，每行一个）发出的通知，其余一律忽略。默认 QQ/TIM，可加微信等任意聊天软件。",
+            "只读取所选应用发出的通知。默认 QQ。",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        OutlinedTextField(
-            value = listenPkgs, onValueChange = { listenPkgs = it },
-            placeholder = { Text(
-                "com.tencent.mobileqq\ncom.tencent.tim\ncom.tencent.mm",
-                fontSize = 12.sp
-            ) },
-            modifier = Modifier.fillMaxWidth().height(110.dp),
+        AppPicker(
+            selected = listenPkgs.split("\n").map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
+            onChange = { listenPkgs = it.joinToString("\n") }
         )
-        Text("清空则恢复默认（QQ/TIM）。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         HorizontalDivider()
 
@@ -645,7 +639,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             )
         }
         Text(
-            "消息到达时自动即时整理，平时长睡省电。两个数值只是兜底，一般不用动；改后重启 App 生效。",
+            "一般不用动，改后重启生效。",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
@@ -672,7 +666,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
         }
         if (listenerOn && !listenerHealthy) {
             Text(
-                "部分 ROM（如 vivo）重装后权限显示已开但实际没连接。去「通知使用权」把本 App 关掉再打开即可恢复。",
+                "部分 ROM 重装后权限显示已开但未连接，关闭再打开权限即可。",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Button(onClick = {
@@ -694,14 +688,15 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
                 Text("申请忽略电池优化")
             }
         }
-        Text(
-            "国产 ROM（小米/华为/OPPO/vivo 等）还需在系统管家类应用里放行，否则退后台几秒后进程被冻结（isFrozen=true），" +
-                "常驻通知停跳、群消息不再处理；前台服务只能免杀、挡不住冻结。" +
-                "vivo 尤其如此：i管家 → 应用管理 → 作业雷达 → 电池管理 → 允许后台高耗电，并打开「信任该应用」/保持后台运行。",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        OutlinedButton(onClick = { KeepAlive.openAutoStartSettings(context) }) {
-            Text("去厂商后台/自启动设置")
+        // 仅未忽略电池优化时显示：国产 ROM 还需在系统管家里放行，否则退后台即被冻结
+        if (!batteryOk) {
+            Text(
+                "小米/华为/OPPO/vivo 等还需在系统管家里允许后台运行，否则退后台会被冻结。",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(onClick = { KeepAlive.openAutoStartSettings(context) }) {
+                Text("去厂商后台设置")
+            }
         }
 
         HorizontalDivider()
@@ -733,10 +728,6 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
                 ) { Box(Modifier.size(36.dp)) }
             }
         }
-        Text(
-            "选中的颜色会应用到全 App（按钮/勾选框/强调元素）。改完立即生效。",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
         HorizontalDivider()
 
@@ -754,8 +745,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
             )
         }
         Text(
-            "底部导航换成玻璃栏，模糊与折射取自下方真实页面内容。默认关闭。" +
-                "需要 Android 13 及以上；不满足时自动使用普通底栏。",
+            "需 Android 13+，不满足时自动用普通底栏。",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (glassOn) {
@@ -787,10 +777,6 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
                     onLiquidGlassChanged()
                 },
                 valueRange = 0f..0.30f,
-            )
-            Text(
-                "拖动立即生效，无需保存。模糊度太大或太透都会影响可读性，建议边看底栏边调。",
-                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -839,8 +825,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
         }) { Text("重新运行首次设置向导") }
         HorizontalDivider()
         Text(
-            "本 App 是本地工具，支持任意 OpenAI 兼容接口。配置教程以智谱为例" +
-                "（因其有长期免费模型），模型提供方由用户自行选择并自行承担信任判断。",
+            "支持任意 OpenAI 兼容接口，模型提供方由你自行选择。",
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 19.sp
         )
@@ -1241,4 +1226,108 @@ private fun RecordEditDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         }
     )
+}
+
+/* ---------- 监听应用选择器：读取已安装应用，图标 + 名称勾选 ---------- */
+
+/** 一个可勾选的已安装应用（图标在 IO 线程一次性转成 ImageBitmap，避免重组重复解码） */
+private data class InstalledApp(
+    val pkg: String,
+    val label: String,
+    val icon: androidx.compose.ui.graphics.ImageBitmap,
+)
+
+/**
+ * 已安装应用列表（带启动入口的用户应用，按名称排序）。
+ * 在 IO 线程读 PackageManager，避免卡设置页首帧。
+ */
+@Composable
+private fun rememberInstalledApps(context: Context): List<InstalledApp> {
+    val apps = produceState<List<InstalledApp>>(emptyList(), Unit) {
+        value = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolved = runCatching { pm.queryIntentActivities(intent, 0) }.getOrDefault(emptyList())
+            resolved.map { ri ->
+                val ai = ri.activityInfo.applicationInfo
+                InstalledApp(
+                    pkg = ai.packageName,
+                    label = pm.getApplicationLabel(ai).toString(),
+                    icon = ai.loadIcon(pm).toBitmap(96, 96).asImageBitmap(),
+                )
+            }
+                .distinctBy { it.pkg }
+                .filter { it.pkg != context.packageName }
+                .sortedBy { it.label }
+        }
+    }
+    return apps.value
+}
+
+/**
+ * 监听应用选择器。
+ * - 存储沿用 Prefs.listenPackages（包名集合），setListenPackages 为覆盖式写入
+ * - 列表来自系统已安装应用，带图标与名称；默认 QQ
+ * - 已选集合为空时监听侧仍按默认（QQ/TIM）处理，这里显示时同样回退默认值
+ */
+@Composable
+fun AppPicker(selected: Set<String>, onChange: (Set<String>) -> Unit) {
+    val context = LocalContext.current
+    val apps = rememberInstalledApps(context)
+    var expanded by remember { mutableStateOf(false) }
+    // 已选中但不在已安装列表（如已卸载）的包名：追加在末尾，保证不丢选择
+    val extra = selected.filter { pkg -> apps.none { it.pkg == pkg } }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(onClick = { expanded = !expanded }) {
+            Text(if (expanded) "收起应用列表" else "选择应用（已选 ${selected.size} 个）")
+        }
+        if (expanded) {
+            if (apps.isEmpty()) {
+                Text("正在读取应用列表…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            // 已选置顶
+            val ordered = apps.sortedByDescending { it.pkg in selected }
+            ordered.forEach { app ->
+                val checked = app.pkg in selected
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .clickable {
+                            onChange(if (checked) selected - app.pkg else selected + app.pkg)
+                        }
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    androidx.compose.foundation.Image(
+                        bitmap = app.icon,
+                        contentDescription = app.label,
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Text(app.label, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Checkbox(checked = checked, onCheckedChange = null)
+                }
+            }
+            extra.forEach { pkg ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .clickable { onChange(selected - pkg) }
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(pkg, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Checkbox(checked = true, onCheckedChange = null)
+                }
+            }
+            Text(
+                "选择后点「保存」生效。",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
