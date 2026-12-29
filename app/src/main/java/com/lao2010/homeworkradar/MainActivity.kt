@@ -23,6 +23,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.lao2010.homeworkradar.data.Prefs
 import com.lao2010.homeworkradar.ui.AppTheme
 import com.lao2010.homeworkradar.ui.BagScreen
+import com.lao2010.homeworkradar.ui.HelpActivity
 import com.lao2010.homeworkradar.ui.HomeworkScreen
 import com.lao2010.homeworkradar.ui.LiquidBottomTab
 import com.lao2010.homeworkradar.ui.LiquidBottomTabs
@@ -32,6 +33,8 @@ import com.lao2010.homeworkradar.ui.OnboardingScreen
 import com.lao2010.homeworkradar.ui.RecordsScreen
 import com.lao2010.homeworkradar.ui.SettingsScreen
 import com.lao2010.homeworkradar.ui.TopFadeBar
+import com.lao2010.homeworkradar.ui.TopHeader
+import com.lao2010.homeworkradar.ui.TopHeaderState
 
 class MainActivity : ComponentActivity() {
 
@@ -66,12 +69,14 @@ class MainActivity : ComponentActivity() {
             val act = this
             var glass by remember { mutableStateOf(Prefs.liquidGlass(act)) }
             var uiTick by remember { mutableIntStateOf(0) }  // 配置（主题色等）变更自增，刷新 AppTheme
+            // 固定标题栏状态（玻璃模式标题栏画在页面外，与页面共享控件状态）
+            val headerState = remember { TopHeaderState() }
             @Composable
             fun Page(tab: Int) {
                 when (tab) {
-                    0 -> HomeworkScreen(act)
+                    0 -> HomeworkScreen(act, headerState)
                     1 -> RecordsScreen(act)
-                    2 -> BagScreen(act)
+                    2 -> BagScreen(act, headerState)
                     else -> SettingsScreen(act) {
                         glass = Prefs.liquidGlass(act)
                         uiTick++
@@ -141,6 +146,15 @@ class MainActivity : ComponentActivity() {
                         // 顶部渐隐雾带：与底栏同级（都读 barBackdrop，不能进录制层）
                         TopFadeBar(
                             backdrop = barBackdrop,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                        )
+                        // 固定标题栏：压在雾带上面，清晰不随列表滚动
+                        TopHeader(
+                            tab = tab,
+                            state = headerState,
+                            onHelp = { act.startActivity(android.content.Intent(act, HelpActivity::class.java)) },
                             modifier = Modifier.align(Alignment.TopCenter)
                         )
                     }

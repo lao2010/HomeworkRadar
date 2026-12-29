@@ -66,11 +66,11 @@ fun isListenerEnabled(context: Context): Boolean {
 /* ---------- 作业列表 ---------- */
 
 @Composable
-fun HomeworkScreen(context: Context) {
+fun HomeworkScreen(context: Context, header: TopHeaderState) {
     val dao = AppContainer.database(context).dao()
     val items by dao.allHomework().collectAsState(initial = emptyList())
-    var onlyPending by remember { mutableStateOf(false) }
-    var showManual by remember { mutableStateOf(false) }
+    val onlyPending = header.onlyPending
+    val showManual = header.showManual
     val glassMode = LocalGlassBar.current
 
     @Composable
@@ -80,11 +80,11 @@ fun HomeworkScreen(context: Context) {
             Spacer(Modifier.width(12.dp))
             FilterChip(
                 selected = onlyPending,
-                onClick = { onlyPending = !onlyPending },
+                onClick = { header.onlyPending = !header.onlyPending },
                 label = { Text("只看未完成") },
             )
             Spacer(Modifier.weight(1f))
-            OutlinedButton(onClick = { showManual = true }) { Text("手动整理") }
+            OutlinedButton(onClick = { header.showManual = true }) { Text("手动整理") }
         }
     }
 
@@ -103,8 +103,9 @@ fun HomeworkScreen(context: Context) {
     val density = LocalDensity.current
     Box(Modifier.fillMaxSize()) {
         if (filtered.isEmpty()) {
+            // 玻璃模式标题画在雾带上方（MainActivity），这里只放提示
             Column(Modifier.fillMaxSize().padding(16.dp).topFadePadding()) {
-                HeaderRow()
+                if (!glassMode) HeaderRow()
                 Spacer(Modifier.height(24.dp))
                 Text(
                     "暂无作业。\n先到「设置」页填 API Key，再到「记录」页注入消息测试。",
@@ -112,14 +113,13 @@ fun HomeworkScreen(context: Context) {
                 )
             }
         } else if (glassMode) {
-            // 玻璃模式：标题行随列表滚进顶部雾带（渐隐），列表顶部垫出雾带高度
+            // 玻璃模式：标题固定在雾带上方；列表顶部垫出雾带高度，卡片滑进雾里渐隐
             val topPad = with(density) { chipsHeightPx.toDp() } + TOP_FADE
             LazyColumn(
                 Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(top = topPad, bottom = glassTailPadding().calculateBottomPadding())
             ) {
-                item { Box(Modifier.padding(horizontal = 16.dp)) { HeaderRow() } }
                 items(filtered, key = { it.id }) { hw ->
                     Box(Modifier.padding(horizontal = 16.dp)) { HomeworkCard(context, hw) }
                 }
@@ -176,7 +176,7 @@ fun HomeworkScreen(context: Context) {
         }
     }
     if (showManual) {
-        ManualOrganizeDialog(context) { showManual = false }
+        ManualOrganizeDialog(context) { header.showManual = false }
     }
 }
 
@@ -509,15 +509,16 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
         android.widget.Toast.makeText(context, "已保存", android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    // 玻璃模式顶部垫雾带高度，标题随内容滚进雾里
-    val topPad = if (LocalGlassBar.current) TOP_FADE else 16.dp
+    // 玻璃模式顶部垫雾带高度，标题画在雾带上方（MainActivity），这里不再重复画
+    val glassMode = LocalGlassBar.current
+    val topPad = if (glassMode) TOP_FADE else 16.dp
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).glassTail()
                 .padding(start = 16.dp, top = topPad, end = 16.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!glassMode) Row(verticalAlignment = Alignment.CenterVertically) {
             Text("设置", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
             // 帮助入口：右上角 ? 图标
@@ -983,13 +984,15 @@ private fun BatchRow(b: ExtractionBatch) {
  * 勾选状态只存在内存里——点「重置」或离开本页（页面出组合）都自动清零，没有任何落库。
  */
 @Composable
-fun BagScreen(context: Context) {
+fun BagScreen(context: Context, header: TopHeaderState) {
     val dao = AppContainer.database(context).dao()
     val items by dao.allHomework().collectAsState(initial = emptyList())
     val packed = remember { mutableStateMapOf<Long, Boolean>() }
 
-    // 每次进入本页都重置勾选（切走再切回时组合重建，这里再加一道保险）
+    // 每次进入本页都重置勾选（切走再切回时组合重建，这里再加一道保险）；
+    // 标题栏「重置」按钮：resetTick 自增一次清零一次
     LaunchedEffect(Unit) { packed.clear() }
+    LaunchedEffect(header.resetTick) { packed.clear() }
 
     val glass = LocalGlassBar.current
 
@@ -1004,25 +1007,25 @@ fun BagScreen(context: Context) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)
             )
-            OutlinedButton(onClick = { packed.clear() }) { Text("重置") }
+            OutlinedButton(onClick = { header.resetTick++ }) { Text("重置") }
         }
     }
 
     Box(Modifier.fillMaxSize()) {
         if (items.isEmpty()) {
+            // 玻璃模式标题画在雾带上方（MainActivity），这里只放提示
             Column(Modifier.fillMaxSize().padding(16.dp).topFadePadding()) {
-                HeaderRow()
+                if (!glass) HeaderRow()
                 Spacer(Modifier.height(24.dp))
                 Text("暂无作业。\n先到「设置」页填 API Key，再到「记录」页注入消息测试。", lineHeight = 22.sp)
             }
         } else if (glass) {
-            // 玻璃模式：标题行随列表滚进顶部雾带；顶部垫雾带高度
+            // 玻璃模式：标题固定在雾带上方；顶部垫雾带高度
             LazyColumn(
                 Modifier.fillMaxSize().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(top = TOP_FADE, bottom = glassTailPadding().calculateBottomPadding())
             ) {
-                item { HeaderRow() }
                 items(items, key = { it.id }) { hw ->
                     BagCard(hw, packed[hw.id] == true) { on ->
                         if (on) packed[hw.id] = true else packed.remove(hw.id)
@@ -1251,13 +1254,18 @@ fun RecordsScreen(context: Context) {
     }
 
     if (glass) {
-        // 玻璃模式：标题随列表滚进顶部雾带；顶部垫雾带高度，左右留边随列表滚动
+        // 玻璃模式：标题固定在雾带上方（MainActivity）；副标题随列表滚，顶部垫雾带高度
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(top = TOP_FADE, bottom = glassTailPadding().calculateBottomPadding())
         ) {
-            item { Header() }
+            item {
+                Text(
+                    "今天共收到 ${messages.size} 条消息，来自 $groupCount 个群",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             listContent()
         }
     } else {
