@@ -71,8 +71,10 @@ fun HomeworkScreen(context: Context) {
     val items by dao.allHomework().collectAsState(initial = emptyList())
     var onlyPending by remember { mutableStateOf(false) }
     var showManual by remember { mutableStateOf(false) }
+    val glassMode = LocalGlassBar.current
 
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    @Composable
+    fun HeaderRow() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("作业清单", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(12.dp))
@@ -84,33 +86,62 @@ fun HomeworkScreen(context: Context) {
             Spacer(Modifier.weight(1f))
             OutlinedButton(onClick = { showManual = true }) { Text("手动整理") }
         }
+    }
 
-        // 科目筛选：全部 + 各科目（去重）；玻璃模式下用玻璃风格标签。
-        // 筛选行悬浮在列表上方：顶部时列表内容从其下方开始（不重叠），
-        // 下滑时卡片从筛选行底下穿过（重叠、折射有内容可采样）
-        val subjects = remember(items) { items.map { it.subject }.distinct() }
-        var subjectFilter by remember { mutableStateOf<String?>(null) }
-        val glassMode = LocalGlassBar.current
-        val showChips = subjects.size > 1
-        var chipsHeightPx by remember { mutableIntStateOf(0) }
+    // 科目筛选：全部 + 各科目（去重）；玻璃模式下用玻璃风格标签。
+    // 筛选行悬浮在列表上方：顶部时列表内容从其下方开始（不重叠），
+    // 下滑时卡片从筛选行底下穿过（重叠、折射有内容可采样）
+    val subjects = remember(items) { items.map { it.subject }.distinct() }
+    var subjectFilter by remember { mutableStateOf<String?>(null) }
+    val showChips = subjects.size > 1
+    var chipsHeightPx by remember { mutableIntStateOf(0) }
 
-        val filtered = items
-            .filter { subjectFilter == null || it.subject == subjectFilter }
-            .let { if (onlyPending) it.filter { hw -> !hw.confirmed && !hw.done } else it }
+    val filtered = items
+        .filter { subjectFilter == null || it.subject == subjectFilter }
+        .let { if (onlyPending) it.filter { hw -> !hw.confirmed && !hw.done } else it }
 
-        Box(Modifier.weight(1f)) {
-            if (filtered.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("暂无作业。\n先到「设置」页填 API Key，再到「记录」页注入消息测试。", lineHeight = 22.sp)
+    val density = LocalDensity.current
+    Box(Modifier.fillMaxSize()) {
+        if (filtered.isEmpty()) {
+            Column(Modifier.fillMaxSize().padding(16.dp).topFadePadding()) {
+                HeaderRow()
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    "暂无作业。\n先到「设置」页填 API Key，再到「记录」页注入消息测试。",
+                    lineHeight = 22.sp
+                )
+            }
+        } else if (glassMode) {
+            // 玻璃模式：标题行随列表滚进顶部雾带（渐隐），列表顶部垫出雾带高度
+            val topPad = with(density) { chipsHeightPx.toDp() } + TOP_FADE
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = topPad, bottom = glassTailPadding().calculateBottomPadding())
+            ) {
+                item { Box(Modifier.padding(horizontal = 16.dp)) { HeaderRow() } }
+                items(filtered, key = { it.id }) { hw ->
+                    Box(Modifier.padding(horizontal = 16.dp)) { HomeworkCard(context, hw) }
                 }
-            } else {
-                val density = LocalDensity.current
+                // AI 标识：列在清单末尾，随内容一起滚动
+                item {
+                    Text(
+                        "由 AI 整理，仅供参考",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                HeaderRow()
+                Spacer(Modifier.height(12.dp))
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(
-                        top = with(density) { chipsHeightPx.toDp() },
-                        bottom = glassTailPadding().calculateBottomPadding()
+                        top = with(density) { chipsHeightPx.toDp() }
                     ) // 顶部先垫筛选行高度：滑到顶时首张卡片不会压到标签
                 ) {
                     items(filtered, key = { it.id }) { hw -> HomeworkCard(context, hw) }
@@ -125,19 +156,20 @@ fun HomeworkScreen(context: Context) {
                     }
                 }
             }
-            if (showChips) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .onSizeChanged { chipsHeightPx = it.height },
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SubjectChip("全部", subjectFilter == null, glassMode) { subjectFilter = null }
-                    subjects.forEach { s ->
-                        SubjectChip(s, subjectFilter == s, glassMode) {
-                            subjectFilter = if (subjectFilter == s) null else s
-                        }
+        }
+        if (showChips) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { chipsHeightPx = it.height } // 量的是不含雾带垫高的纯标签行高
+                    .then(if (glassMode) Modifier.padding(top = TOP_FADE) else Modifier)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SubjectChip("全部", subjectFilter == null, glassMode) { subjectFilter = null }
+                subjects.forEach { s ->
+                    SubjectChip(s, subjectFilter == s, glassMode) {
+                        subjectFilter = if (subjectFilter == s) null else s
                     }
                 }
             }
@@ -477,10 +509,12 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
         android.widget.Toast.makeText(context, "已保存", android.widget.Toast.LENGTH_SHORT).show()
     }
 
+    // 玻璃模式顶部垫雾带高度，标题随内容滚进雾里
+    val topPad = if (LocalGlassBar.current) TOP_FADE else 16.dp
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).glassTail()
-                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 112.dp),
+                .padding(start = 16.dp, top = topPad, end = 16.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -957,7 +991,10 @@ fun BagScreen(context: Context) {
     // 每次进入本页都重置勾选（切走再切回时组合重建，这里再加一道保险）
     LaunchedEffect(Unit) { packed.clear() }
 
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    val glass = LocalGlassBar.current
+
+    @Composable
+    fun HeaderRow() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("理包", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(12.dp))
@@ -969,16 +1006,42 @@ fun BagScreen(context: Context) {
             )
             OutlinedButton(onClick = { packed.clear() }) { Text("重置") }
         }
-        Spacer(Modifier.height(12.dp))
+    }
 
-        Box(Modifier.weight(1f)) {
-            if (items.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("暂无作业。\n先到「设置」页填 API Key，再到「记录」页注入消息测试。", lineHeight = 22.sp)
+    Box(Modifier.fillMaxSize()) {
+        if (items.isEmpty()) {
+            Column(Modifier.fillMaxSize().padding(16.dp).topFadePadding()) {
+                HeaderRow()
+                Spacer(Modifier.height(24.dp))
+                Text("暂无作业。\n先到「设置」页填 API Key，再到「记录」页注入消息测试。", lineHeight = 22.sp)
+            }
+        } else if (glass) {
+            // 玻璃模式：标题行随列表滚进顶部雾带；顶部垫雾带高度
+            LazyColumn(
+                Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = TOP_FADE, bottom = glassTailPadding().calculateBottomPadding())
+            ) {
+                item { HeaderRow() }
+                items(items, key = { it.id }) { hw ->
+                    BagCard(hw, packed[hw.id] == true) { on ->
+                        if (on) packed[hw.id] = true else packed.remove(hw.id)
+                    }
                 }
-            } else {
+                item {
+                    Text(
+                        "勾选不保存：重置或离开本页后自动清零",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+                    )
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                HeaderRow()
+                Spacer(Modifier.height(12.dp))
                 LazyColumn(
-                    Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = glassTailPadding()
                 ) {
@@ -1101,84 +1164,111 @@ fun RecordsScreen(context: Context) {
         },
     ) }
 
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("消息记录", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(4.dp))
-        val groupCount = messages.map { it.groupKey }.distinct().size
-        Text(
-            "今天共收到 ${messages.size} 条消息，来自 $groupCount 个群",
-            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(12.dp))
+    val glass = LocalGlassBar.current
+    // 按群分组，组间保持最新消息在前；组内按时间正序，符合聊天阅读习惯
+    val byGroup = remember(messages) {
+        messages.groupBy { it.groupKey }.map { (key, msgs) ->
+            key to msgs.sortedBy { it.postTime }
+        }
+    }
+    val groupCount = messages.map { it.groupKey }.distinct().size
 
+    @Composable
+    fun Header() {
+        Column {
+            Text("消息记录", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "今天共收到 ${messages.size} 条消息，来自 $groupCount 个群",
+                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    // 列表主体（两种布局共用）：空提示 / 群卡片 / 注入测试区块
+    val listContent: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
         if (messages.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("今天还没有收到任何消息。\n确认已授予「通知使用权」，且有群消息进来。\n也可在下方「注入测试」手动补几条消息体验流程。", lineHeight = 22.sp)
+            item {
+                Text(
+                    "今天还没有收到任何消息。\n确认已授予「通知使用权」，且有群消息进来。\n也可在下方「注入测试」手动补几条消息体验流程。",
+                    lineHeight = 22.sp
+                )
             }
-        } else {
-            // 按群分组，组间保持最新消息在前；组内按时间正序，符合聊天阅读习惯
-            val byGroup = remember(messages) {
-                messages.groupBy { it.groupKey }.map { (key, msgs) ->
-                    key to msgs.sortedBy { it.postTime }
+        }
+        items(byGroup, key = { it.first }) { pair ->
+            val (key, msgs) = pair
+            Card {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            msgs.first().groupName,
+                            fontWeight = FontWeight.Bold, fontSize = 15.sp
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "${msgs.size} 条",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    msgs.forEach { m ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                timeFmt.format(Date(m.postTime)),
+                                fontSize = 12.sp, color = Color.Gray
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(m.sender, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Spacer(Modifier.weight(1f))
+                            // 删除该条记录
+                            TextButton(onClick = {
+                                scope.launch(Dispatchers.IO) {
+                                    dao.deleteMessage(m.id)
+                                    triggerRefresh(key)
+                                }
+                            }) { Text("删除", fontSize = 11.sp) }
+                        }
+                        // 点击内容进入编辑
+                        Text(
+                            m.content,
+                            fontSize = 14.sp, lineHeight = 19.sp,
+                            modifier = Modifier.clickable {
+                                editing = RecordEditState(m, key, m.groupName)
+                            }
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    // 手动补录一条（老师撤回/监听漏掉时用）
+                    TextButton(onClick = {
+                        editing = RecordEditState(null, key, msgs.first().groupName)
+                    }) { Text("+ 添加一条", fontSize = 13.sp) }
                 }
             }
+        }
+        // 原「调试」页内容移到这里：注入表单 + 最近抽取批次
+        item { InjectionSection(context) }
+    }
+
+    if (glass) {
+        // 玻璃模式：标题随列表滚进顶部雾带；顶部垫雾带高度，左右留边随列表滚动
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(top = TOP_FADE, bottom = glassTailPadding().calculateBottomPadding())
+        ) {
+            item { Header() }
+            listContent()
+        }
+    } else {
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            Header()
+            Spacer(Modifier.height(12.dp))
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = glassTailPadding()
             ) {
-                items(byGroup, key = { it.first }) { pair ->
-                    val (key, msgs) = pair
-                    Card {
-                        Column(Modifier.padding(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    msgs.first().groupName,
-                                    fontWeight = FontWeight.Bold, fontSize = 15.sp
-                                )
-                                Spacer(Modifier.weight(1f))
-                                Text(
-                                    "${msgs.size} 条",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            msgs.forEach { m ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        timeFmt.format(Date(m.postTime)),
-                                        fontSize = 12.sp, color = Color.Gray
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(m.sender, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                    Spacer(Modifier.weight(1f))
-                                    // 删除该条记录
-                                    TextButton(onClick = {
-                                        scope.launch(Dispatchers.IO) {
-                                            dao.deleteMessage(m.id)
-                                            triggerRefresh(key)
-                                        }
-                                    }) { Text("删除", fontSize = 11.sp) }
-                                }
-                                // 点击内容进入编辑
-                                Text(
-                                    m.content,
-                                    fontSize = 14.sp, lineHeight = 19.sp,
-                                    modifier = Modifier.clickable {
-                                        editing = RecordEditState(m, key, m.groupName)
-                                    }
-                                )
-                                Spacer(Modifier.height(6.dp))
-                            }
-                            // 手动补录一条（老师撤回/监听漏掉时用）
-                            TextButton(onClick = {
-                                editing = RecordEditState(null, key, msgs.first().groupName)
-                            }) { Text("+ 添加一条", fontSize = 13.sp) }
-                        }
-                    }
-                }
-                // 原「调试」页内容移到这里：注入表单 + 最近抽取批次
-                item { InjectionSection(context) }
+                listContent()
             }
         }
     }

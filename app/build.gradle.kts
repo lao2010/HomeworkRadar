@@ -14,8 +14,8 @@ android {
         applicationId = "com.lao2010.homeworkradar"
         minSdk = 26
         targetSdk = 34
-        versionCode = 43
-        versionName = "0.6.3"
+        versionCode = 44
+        versionName = "0.6.4"
     }
 
     // 按 CPU 架构拆分 APK:arm64-v8a / armeabi-v7a / x86_64,外加一个通用包
@@ -95,7 +95,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.12.0")
 
     // 液态玻璃底栏（设置页开关，默认关闭）
-    implementation("io.github.kyant0:backdrop:2.0.1")
+    implementation("io.github.kyant0:backdrop:2.0.2")
 
     implementation("io.github.kyant0:shapes:1.2.1")
 

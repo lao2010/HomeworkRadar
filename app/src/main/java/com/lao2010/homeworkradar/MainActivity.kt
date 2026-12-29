@@ -31,6 +31,7 @@ import com.lao2010.homeworkradar.ui.LocalGlassBar
 import com.lao2010.homeworkradar.ui.OnboardingScreen
 import com.lao2010.homeworkradar.ui.RecordsScreen
 import com.lao2010.homeworkradar.ui.SettingsScreen
+import com.lao2010.homeworkradar.ui.TopFadeBar
 
 class MainActivity : ComponentActivity() {
 
@@ -137,6 +138,11 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        // 顶部渐隐雾带：与底栏同级（都读 barBackdrop，不能进录制层）
+                        TopFadeBar(
+                            backdrop = barBackdrop,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
                     }
                 } else {
                     Scaffold(
