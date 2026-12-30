@@ -88,11 +88,13 @@ fun HomeworkScreen(context: Context, header: TopHeaderState) {
         }
     }
 
-    // 科目筛选：全部 + 各科目（去重）；玻璃模式下用玻璃风格标签。
-    // 筛选行悬浮在列表上方：顶部时列表内容从其下方开始（不重叠），
-    // 下滑时卡片从筛选行底下穿过（重叠、折射有内容可采样）
-    val subjects = remember(items) { items.map { it.subject }.distinct() }
-    var subjectFilter by remember { mutableStateOf<String?>(null) }
+    // 科目筛选：全部 + 各科目（去重）。状态放 header 里共享：
+    // 玻璃模式标签行画在固定标题栏（雾带上面，MainActivity 的 TopHeader）；
+    // 普通模式标签行悬浮在列表上方：顶部时列表内容从其下方开始（不重叠），
+    // 下滑时卡片从筛选行底下穿过。
+    val subjects = header.subjects
+    val subjectFilter = header.subjectFilter
+    LaunchedEffect(items) { header.subjects = items.map { it.subject }.distinct() }
     val showChips = subjects.size > 1
     var chipsHeightPx by remember { mutableIntStateOf(0) }
 
@@ -113,12 +115,11 @@ fun HomeworkScreen(context: Context, header: TopHeaderState) {
                 )
             }
         } else if (glassMode) {
-            // 玻璃模式：标题固定在雾带上方；列表顶部垫出雾带高度，卡片滑进雾里渐隐
-            val topPad = with(density) { chipsHeightPx.toDp() } + TOP_FADE
+            // 玻璃模式：标题 + 科目标签固定在雾带上方；列表顶部垫雾带高度，卡片滑进雾里渐隐
             LazyColumn(
                 Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(top = topPad, bottom = glassTailPadding().calculateBottomPadding())
+                contentPadding = PaddingValues(top = topFadeHeight(), bottom = glassTailPadding().calculateBottomPadding())
             ) {
                 items(filtered, key = { it.id }) { hw ->
                     Box(Modifier.padding(horizontal = 16.dp)) { HomeworkCard(context, hw) }
@@ -157,19 +158,19 @@ fun HomeworkScreen(context: Context, header: TopHeaderState) {
                 }
             }
         }
-        if (showChips) {
+        // 普通模式：标签行在页面里悬浮（玻璃模式由 TopHeader 画，这里不重复）
+        if (showChips && !glassMode) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .onSizeChanged { chipsHeightPx = it.height } // 量的是不含雾带垫高的纯标签行高
-                    .then(if (glassMode) Modifier.padding(top = TOP_FADE) else Modifier)
+                    .onSizeChanged { chipsHeightPx = it.height }
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SubjectChip("全部", subjectFilter == null, glassMode) { subjectFilter = null }
+                SubjectChip("全部", subjectFilter == null, false) { header.subjectFilter = null }
                 subjects.forEach { s ->
-                    SubjectChip(s, subjectFilter == s, glassMode) {
-                        subjectFilter = if (subjectFilter == s) null else s
+                    SubjectChip(s, subjectFilter == s, false) {
+                        header.subjectFilter = if (subjectFilter == s) null else s
                     }
                 }
             }
@@ -187,7 +188,7 @@ fun HomeworkScreen(context: Context, header: TopHeaderState) {
  * 故玻璃模式只用半透明着色；普通模式用不透明底（悬浮在列表上不能透字）。
  */
 @Composable
-private fun SubjectChip(label: String, selected: Boolean, glass: Boolean, onClick: () -> Unit) {
+internal fun SubjectChip(label: String, selected: Boolean, glass: Boolean, onClick: () -> Unit) {
     if (!glass) {
         Surface(
             shape = Capsule(),
@@ -511,7 +512,7 @@ fun SettingsScreen(context: Context, onLiquidGlassChanged: () -> Unit = {}) {
 
     // 玻璃模式顶部垫雾带高度，标题画在雾带上方（MainActivity），这里不再重复画
     val glassMode = LocalGlassBar.current
-    val topPad = if (glassMode) TOP_FADE else 16.dp
+    val topPad = if (glassMode) topFadeHeight() else 16.dp
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).glassTail()
@@ -1024,7 +1025,7 @@ fun BagScreen(context: Context, header: TopHeaderState) {
             LazyColumn(
                 Modifier.fillMaxSize().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(top = TOP_FADE, bottom = glassTailPadding().calculateBottomPadding())
+                contentPadding = PaddingValues(top = topFadeHeight(), bottom = glassTailPadding().calculateBottomPadding())
             ) {
                 items(items, key = { it.id }) { hw ->
                     BagCard(hw, packed[hw.id] == true) { on ->
@@ -1258,7 +1259,7 @@ fun RecordsScreen(context: Context) {
         LazyColumn(
             Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(top = TOP_FADE, bottom = glassTailPadding().calculateBottomPadding())
+            contentPadding = PaddingValues(top = topFadeHeight(), bottom = glassTailPadding().calculateBottomPadding())
         ) {
             item {
                 Text(

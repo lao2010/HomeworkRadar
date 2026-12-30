@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** 液态玻璃底栏是否显示：页面据此在滚动内容末尾留出栏高的空隙 */
@@ -26,13 +27,23 @@ fun glassTailPadding(): PaddingValues =
     if (LocalGlassBar.current) PaddingValues(bottom = GLASS_TAIL) else PaddingValues(0.dp)
 
 /**
- * 顶部渐隐雾带高度（液态玻璃模式）：雾带盖在状态栏下面，列表内容向上滑进雾里
- * 被渐进模糊+渐隐（官方 Progressive Blur 演示同款）。页面顶部要留出这段空隙，
- * 且页面标题行放进可滚动内容里随列表一起滑走，否则会被雾糊住。
+ * 顶部渐隐雾带（液态玻璃模式）：雾带盖在固定标题栏底下，列表内容向上滑进雾里
+ * 被渐进模糊+渐隐（官方 Progressive Blur 演示同款）。
+ * 固定标题栏（ui/TopHeader.kt）与科目标签画在雾带【上面】，清晰不滚动。
  */
 val TOP_FADE = 56.dp
+
+/** 雾带里渐隐段的高度：从标题栏底边往下这段由实磨砂渐变到全透明 */
+val FADE_ZONE = 40.dp
+
+/** 当前雾带总高（标题栏实际高度 + 渐隐段），MainActivity 按标题栏实测高度提供 */
+val LocalTopFadeHeight = androidx.compose.runtime.staticCompositionLocalOf { TOP_FADE }
+
+/** 页面顶部要垫的高度（玻璃模式 = 雾带总高；普通模式 0） */
+@androidx.compose.runtime.Composable
+fun topFadeHeight(): Dp = if (LocalGlassBar.current) LocalTopFadeHeight.current else 0.dp
 
 /** 普通容器用：顶部垫雾带高度 */
 @androidx.compose.runtime.Composable
 fun Modifier.topFadePadding(): Modifier =
-    if (LocalGlassBar.current) padding(top = TOP_FADE) else this
+    if (LocalGlassBar.current) padding(top = topFadeHeight()) else this

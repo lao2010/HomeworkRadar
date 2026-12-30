@@ -38,7 +38,7 @@ QQ群通知 → 通知监听落库 → 事件驱动唤醒（轮询兜底）→ �
 - **记录**：当天收到的原始消息（可编辑补录），页末尾保留原「调试」页的「注入测试」区块（注入消息 + 最近抽取批次）。
 - **理包**（原调试页位）：出门前对照作业清单逐项勾选已装包，帮助整理书包、避免忘带作业。勾选状态**纯内存**——点「重置」或离开本页即清零，不落库。
 - **设置**：API Key、模型、监听包名、玻璃效果参数等。
-- **顶部渐隐雾带（玻璃模式）**：`ui/TopFadeBar.kt` 移植官方 Progressive Blur 演示——`drawPlainBackdrop` + `blur` + AlphaMask 着色器，上沿磨砂、底边消失；与底栏同级读 `barBackdrop`，不能进录制层。**标题不滚动**：`ui/TopHeader.kt` 固定标题栏画在雾带之上（同样在录制层外、TopFadeBar 之后，否则会被雾糊住），控件状态经 `TopHeaderState` 与页面共享；四个页面玻璃模式下不再自己画标题，列表顶部垫 `TOP_FADE`，内容从标题底下滚进雾里。依赖 backdrop 升到 2.0.2（`drawPlainBackdrop`/`runtimeShaderEffect` 从该版起提供）。
+- **顶部渐隐雾带（玻璃模式）**：`ui/TopFadeBar.kt` 移植官方 Progressive Blur 演示——`drawPlainBackdrop` + `blur` + AlphaMask 着色器，上沿磨砂、底边消失；与底栏同级读 `barBackdrop`，不能进录制层。**标题不滚动**：`ui/TopHeader.kt` 固定标题栏（自然高度、顶对齐，含作业页可横滑的科目标签行）画在雾带之上（同样在录制层外、TopFadeBar 之后，否则会被雾糊住），控件状态经 `TopHeaderState` 与页面共享；标题栏实测高度回传 MainActivity，雾带高 = 标题栏高 + `FADE_ZONE`（40dp 渐隐段，着色器 `fadeStart` 之上全磨砂、之下渐透明），页面顶部经 `LocalTopFadeHeight`/`topFadeHeight()` 垫同样高度（页面容器已垫状态栏，所以减去状态栏高）。依赖 backdrop 升到 2.0.2（`drawPlainBackdrop`/`runtimeShaderEffect` 从该版起提供）。
 
 ## 触发机制：待整理变量（无时间节流）
 

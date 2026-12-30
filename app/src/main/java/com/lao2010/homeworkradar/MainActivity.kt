@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.lao2010.homeworkradar.data.Prefs
@@ -32,6 +33,8 @@ import com.lao2010.homeworkradar.ui.LocalGlassBar
 import com.lao2010.homeworkradar.ui.OnboardingScreen
 import com.lao2010.homeworkradar.ui.RecordsScreen
 import com.lao2010.homeworkradar.ui.SettingsScreen
+import com.lao2010.homeworkradar.ui.FADE_ZONE
+import com.lao2010.homeworkradar.ui.LocalTopFadeHeight
 import com.lao2010.homeworkradar.ui.TopFadeBar
 import com.lao2010.homeworkradar.ui.TopHeader
 import com.lao2010.homeworkradar.ui.TopHeaderState
@@ -100,6 +103,11 @@ class MainActivity : ComponentActivity() {
                         drawRect(surface)
                         drawContent()
                     }
+                    // 雾带/标题栏尺寸：标题栏实测高度（含状态栏）→ 雾带总高；页面只再垫「雾带 − 状态栏」
+                    val density = LocalDensity.current
+                    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                    val headerDp = with(density) { headerState.heightPx.toDp() }
+                    val fadeHeight = headerDp + FADE_ZONE
                     Box(Modifier.fillMaxSize()) {
                         Box(
                             Modifier
@@ -110,7 +118,9 @@ class MainActivity : ComponentActivity() {
                             // 页面内容铺到栏下面：滚动时从玻璃栏底下穿过，折射看得到
                             CompositionLocalProvider(
                                 LocalGlassBar provides true,
-                                LocalBarBackdrop provides barBackdrop
+                                LocalBarBackdrop provides barBackdrop,
+                                // 页面容器已垫状态栏，这里只再垫「雾带总高 − 状态栏高」
+                                LocalTopFadeHeight provides (fadeHeight - statusTop)
                             ) { Page(tab) }
                         }
                         LiquidBottomTabs(
@@ -143,12 +153,11 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        // 顶部渐隐雾带：与底栏同级（都读 barBackdrop，不能进录制层）
+                        // 顶部渐隐雾带：高度 = 固定标题栏实测高度 + 渐隐段；与底栏同级（读 barBackdrop，不进录制层）
                         TopFadeBar(
                             backdrop = barBackdrop,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .windowInsetsPadding(WindowInsets.statusBars)
+                            height = fadeHeight,
+                            modifier = Modifier.align(Alignment.TopCenter)
                         )
                         // 固定标题栏：压在雾带上面，清晰不随列表滚动
                         TopHeader(
@@ -157,6 +166,7 @@ class MainActivity : ComponentActivity() {
                             onHelp = { act.startActivity(android.content.Intent(act, HelpActivity::class.java)) },
                             modifier = Modifier.align(Alignment.TopCenter)
                         )
+                        // 页面顶部留白 = 雾带总高（标题栏 + 渐隐段）
                     }
                 } else {
                     Scaffold(
